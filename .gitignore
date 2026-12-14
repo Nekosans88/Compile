@@ -1,0 +1,10 @@
+*.iml
+.gradle/
+build/
+local.properties
+.idea/
+.cxx/
+*.keystore
+*.jks
+app/src/main/assets/templates/*.zip
+app/src/main/jniLibs/
