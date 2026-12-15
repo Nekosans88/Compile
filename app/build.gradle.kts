@@ -26,8 +26,10 @@ android {
     packaging {
         // OBLIGATORIO: aapt2/zipalign viven como libaapt2.so / libzipalign.so
         // y deben extraerse a nativeLibraryDir para poder ejecutarlos (W^X, targetSdk>=29).
-        jniLibs { useLegacyPackaging = true }
-    }
+        jniLibs {
+    useLegacyPackaging = true
+    keepDebugSymbols += listOf("**/libaapt2.so", "**/libzipalign.so")
+}
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
 }
