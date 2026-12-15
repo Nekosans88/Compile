@@ -12,10 +12,14 @@ enum class Backend { MONO, IL2CPP, UNKNOWN }
     val packageName: String,
     val appName: String,
     val iconUri: String? = null,
+    val sourceIsApk: Boolean = false,
     val quality: Quality = Quality.MEDIUM,
     val buttons: List<TouchButton> = listOf(
         TouchButton("A", "Fire1", 0.85f, 0.70f), TouchButton("B", "Jump", 0.92f, 0.55f)
     )
 )
 
-data class UnityInfo(val unityVersion: String, val backend: Backend, val buildTarget: Int, val formatVersion: Int)
+data class UnityInfo(
+    val unityVersion: String, val backend: Backend, val buildTarget: Int, val formatVersion: Int,
+    val hasArm64: Boolean = true, val metadataVersion: Int? = null
+)

@@ -1,0 +1,67 @@
+package com.example.unityport.core
+
+import android.content.Context
+import android.net.Uri
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.util.zip.*
+
+/**
+ * Reempaqueta un APK Unity de Android (Mono o IL2CPP) sin tocar su runtime:
+ * conserva libunity.so / libil2cpp.so / metadata, quita la firma vieja, añade el layout táctil
+ * y el overlay, alinea y firma de nuevo.
+ * Limitación: el AndroidManifest binario se conserva, así que el package NO cambia.
+ * Si el original está instalado con otra firma, hay que desinstalarlo antes.
+ */
+class ApkRepacker(private val ctx: Context, private val cfg: PortConfig) {
+    private val nativeDir get() = File(ctx.applicationInfo.nativeLibraryDir)
+
+    fun build(progress: (Int, String) -> Unit): File {
+        val work = File(ctx.filesDir, "work").apply { deleteRecursively(); mkdirs() }
+        val src = File(work, "source.apk")
+        progress(5, "Copiando APK original")
+        ctx.contentResolver.openInputStream(Uri.parse(cfg.gameTreeUri))!!.use { i -> src.outputStream().use { i.copyTo(it) } }
+
+        progress(30, "Reempaquetando")
+        val unsigned = File(work, "unsigned.apk")
+        val layout = Json.encodeToString(ListSerializer(TouchButton.serializer()), cfg.buttons).toByteArray()
+        ZipOutputStream(unsigned.outputStream().buffered(1 shl 16)).use { out ->
+            ZipFile(src).use { z ->
+                z.entries().asSequence()
+                    .filter { !it.name.startsWith("META-INF/") && it.name != "assets/touch_layout.json" }
+                    .forEach { e ->
+                        val ne = ZipEntry(e.name)
+                        if (e.method == ZipEntry.STORED) { ne.method = ZipEntry.STORED; ne.size = e.size; ne.compressedSize = e.size; ne.crc = e.crc }
+                        out.putNextEntry(ne); z.getInputStream(e).use { it.copyTo(out) }; out.closeEntry()
+                    }
+            }
+            out.putNextEntry(ZipEntry("assets/touch_layout.json")); out.write(layout); out.closeEntry()
+            ctx.assets.list("overlay")?.forEach { n ->
+                val bytes = ctx.assets.open("overlay/$n").readBytes()
+                val e = if (n.endsWith(".so")) ZipEntry("lib/arm64-v8a/$n").apply {
+                    method = ZipEntry.STORED; size = bytes.size.toLong(); compressedSize = size
+                    crc = CRC32().also { it.update(bytes) }.value
+                } else ZipEntry("assets/overlay/$n")
+                out.putNextEntry(e); out.write(bytes); out.closeEntry()
+            }
+        }
+        src.delete()
+
+        progress(70, "Alineando (zipalign)")
+        val aligned = File(work, "aligned.apk")
+        run(listOf(File(nativeDir, "libzipalign.so").path, "-p", "-f", "4", unsigned.path, aligned.path))
+
+        progress(85, "Firmando (v1+v2+v3)")
+        val signed = File(ctx.filesDir, "out/${cfg.packageName}.apk").apply { parentFile!!.mkdirs() }
+        ApkSigning.sign(aligned, signed)
+        progress(100, "APK listo")
+        return signed
+    }
+
+    private fun run(cmd: List<String>) {
+        val p = ProcessBuilder(cmd).redirectErrorStream(true).start()
+        val log = p.inputStream.bufferedReader().readText()
+        check(p.waitFor() == 0) { "Falló ${File(cmd[0]).name}: $log" }
+    }
+}

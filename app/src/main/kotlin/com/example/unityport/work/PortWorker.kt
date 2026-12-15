@@ -35,15 +35,27 @@ class PortWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
         try {
             val cfg = Json.decodeFromString<PortConfig>(inputData.getString(KEY_CFG)!!)
             setProgress(workDataOf(KEY_PCT to 2, KEY_MSG to "Analizando juego"))
-            val info = UnityAnalyzer(applicationContext).analyze(Uri.parse(cfg.gameTreeUri))
-            require(info.backend != Backend.UNKNOWN) { "No se detectó Mono ni IL2CPP" }
-            require(info.backend != Backend.IL2CPP || info.buildTarget == 13) {
-                "IL2CPP de PC: GameAssembly.dll es código x86-64 y no puede ejecutarse en ARM64. " +
-                "Necesitas rebuild desde el proyecto Unity original."
+            val an = UnityAnalyzer(applicationContext)
+            val progress = { pct: Int, msg: String ->
+                setForegroundAsync(foreground(pct, msg)); setProgressAsync(workDataOf(KEY_PCT to pct, KEY_MSG to msg)); Unit
             }
-            val q = MemoryGuard.recommend(applicationContext, cfg.quality)
-            val apk = ApkPackager(applicationContext, cfg.copy(quality = q), info).build { pct, msg ->
-                setForegroundAsync(foreground(pct, msg)); setProgressAsync(workDataOf(KEY_PCT to pct, KEY_MSG to msg))
+            val apk = if (cfg.sourceIsApk) {
+                val info = an.analyzeApk(Uri.parse(cfg.gameTreeUri))
+                require(info.backend != Backend.UNKNOWN) { "El APK no parece de Unity (sin Mono ni IL2CPP)" }
+                require(info.hasArm64) { "El APK no incluye ARM64 (arm64-v8a). Esta app solo soporta 64 bits." }
+                if (info.backend == Backend.IL2CPP) require(info.metadataVersion != null) {
+                    "global-metadata.dat ausente, cifrado o con formato no estándar (protección anti-mod)."
+                }
+                ApkRepacker(applicationContext, cfg).build(progress)
+            } else {
+                val info = an.analyze(Uri.parse(cfg.gameTreeUri))
+                require(info.backend != Backend.UNKNOWN) { "No se detectó Mono ni IL2CPP" }
+                require(info.backend != Backend.IL2CPP) {
+                    "IL2CPP de PC: GameAssembly.dll es código x86-64 ya compilado y no puede ejecutarse en ARM64. " +
+                    "Opciones: recompilar desde el proyecto Unity original o usar la versión de Android del juego (modo APK)."
+                }
+                val q = MemoryGuard.recommend(applicationContext, cfg.quality)
+                ApkPackager(applicationContext, cfg.copy(quality = q), info).build(progress)
             }
             Result.success(workDataOf(KEY_APK to apk.path))
         } catch (e: Throwable) {
