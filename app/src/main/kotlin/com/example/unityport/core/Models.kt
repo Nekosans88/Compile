@@ -1,0 +1,21 @@
+package com.example.unityport.core
+
+import kotlinx.serialization.Serializable
+
+enum class Quality(val astcBlock: String, val maxTexSize: Int) { LOW("8x8", 1024), MEDIUM("6x6", 2048), HIGH("5x5", 4096) }
+enum class Backend { MONO, IL2CPP, UNKNOWN }
+
+@Serializable data class TouchButton(val label: String, val key: String, val x: Float, val y: Float, val size: Float = 0.12f)
+
+@Serializable data class PortConfig(
+    val gameTreeUri: String,
+    val packageName: String,
+    val appName: String,
+    val iconUri: String? = null,
+    val quality: Quality = Quality.MEDIUM,
+    val buttons: List<TouchButton> = listOf(
+        TouchButton("A", "Fire1", 0.85f, 0.70f), TouchButton("B", "Jump", 0.92f, 0.55f)
+    )
+)
+
+data class UnityInfo(val unityVersion: String, val backend: Backend, val buildTarget: Int, val formatVersion: Int)
