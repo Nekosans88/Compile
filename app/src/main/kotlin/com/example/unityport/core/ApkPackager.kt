@@ -25,7 +25,7 @@ class ApkPackager(private val ctx: Context, private val cfg: PortConfig, private
         val unsigned = File(work, "unsigned.apk")
         ZipOutputStream(unsigned.outputStream().buffered()).use { out ->
             ZipFile(tpl).use { z -> z.entries().asSequence()
-                .filter { !it.name.startsWith("META-INF/") && it.name != "AndroidManifest.xml" }
+                .filter { !it.name.startsWith("META-INF/") && it.name != "AndroidManifest.xml" && !it.name.startsWith("assets/bin/Data/") }
                 .forEach { copyEntry(z, it, out) } }
             ZipFile(manifestApk).use { z -> z.getEntry("AndroidManifest.xml")?.let { copyEntry(z, it, out) }
                 z.entries().asSequence().filter { it.name.startsWith("res/") || it.name == "resources.arsc" }
