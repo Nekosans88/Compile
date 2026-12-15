@@ -19,7 +19,9 @@ class UnityAnalyzer(private val ctx: Context) {
         val header = listOf("globalgamemanagers", "level0", "resources.assets", "data.unity3d")
             .firstNotNullOfOrNull { n -> data.findFile(n) ?: root.findFile(n) }
             ?: error("No hay globalgamemanagers/level0/resources.assets. Archivos: $names")
-        val head = ctx.contentResolver.openInputStream(header.uri)!!.use { it.readNBytes(512) }
+        val head = ctx.contentResolver.openInputStream(header.uri)!!.use { s ->
+    val b = ByteArray(512); val n = s.read(b); b.copyOf(maxOf(n, 0))
+        }
         val parts = NativeProbe.parseSerializedHeader(head)?.split("|")
             ?: error("Cabecera Unity no reconocida (¿UnityFS empaquetado? usa un extractor previo)")
         return UnityInfo(parts[1], backend, parts[2].toInt(), parts[0].toInt())
