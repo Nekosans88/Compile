@@ -38,6 +38,16 @@ jobs:
           cp "$A" app/src/main/jniLibs/arm64-v8a/libaapt2.so
           cp "$Z" app/src/main/jniLibs/arm64-v8a/libzipalign.so
           file app/src/main/jniLibs/arm64-v8a/*.so
+      - name: Compilar overlay de controles
+        run: |
+          S=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager
+          $S "build-tools;34.0.0"
+          AJ=$ANDROID_HOME/platforms/android-34/android.jar
+          mkdir -p /tmp/stub /tmp/ov app/src/main/assets/overlay
+          javac -encoding UTF-8 --release 8 -d /tmp/stub overlay/stub/com/unity3d/player/UnityPlayerActivity.java
+          javac -encoding UTF-8 --release 8 -cp "$AJ:/tmp/stub" -d /tmp/ov overlay/src/com/unityport/overlay/*.java
+          $ANDROID_HOME/build-tools/34.0.0/d8 --release --min-api 26 --lib "$AJ" --classpath /tmp/stub --output /tmp/ov-dex $(find /tmp/ov -name '*.class')
+          cp /tmp/ov-dex/classes.dex app/src/main/assets/overlay/overlay.dex
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.9
