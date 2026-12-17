@@ -37,7 +37,7 @@ class ApkRepacker(private val ctx: Context, private val cfg: PortConfig) {
                     }
             }
             out.putNextEntry(ZipEntry("assets/touch_layout.json")); out.write(layout); out.closeEntry()
-            ctx.assets.list("overlay")?.forEach { n ->
+            ctx.assets.list("overlay")?.filter { !it.endsWith(".dex") }?.forEach { n ->
                 val bytes = ctx.assets.open("overlay/$n").readBytes()
                 val e = if (n.endsWith(".so")) ZipEntry("lib/arm64-v8a/$n").apply {
                     method = ZipEntry.STORED; size = bytes.size.toLong(); compressedSize = size

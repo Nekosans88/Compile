@@ -39,21 +39,24 @@ class PortWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
             val progress = { pct: Int, msg: String ->
                 setForegroundAsync(foreground(pct, msg)); setProgressAsync(workDataOf(KEY_PCT to pct, KEY_MSG to msg)); Unit
             }
+            val uri = Uri.parse(cfg.gameTreeUri)
             val apk = if (cfg.sourceIsApk) {
-                val info = an.analyzeApk(Uri.parse(cfg.gameTreeUri))
+                val info = an.analyzeApk(uri)
                 require(info.backend != Backend.UNKNOWN) { "El APK no parece de Unity (sin Mono ni IL2CPP)" }
                 require(info.hasArm64) { "El APK no incluye ARM64 (arm64-v8a). Esta app solo soporta 64 bits." }
                 if (info.backend == Backend.IL2CPP) require(info.metadataVersion != null) {
-                    "global-metadata.dat ausente, cifrado o con formato no estándar (protección anti-mod)."
+                    "global-metadata.dat ausente, cifrado o con formato no est\u00e1ndar (protecci\u00f3n anti-mod)."
                 }
                 ApkRepacker(applicationContext, cfg).build(progress)
             } else {
-                val info = an.analyze(Uri.parse(cfg.gameTreeUri))
-                require(info.backend != Backend.UNKNOWN) { "No se detectó Mono ni IL2CPP" }
+                val info = if (cfg.sourceIsZip) an.analyzeZip(uri) else an.analyze(uri)
+                info.exeName?.let { progress(3, "Ejecutable detectado: $it (no se incluye en el APK)") }
+                require(info.backend != Backend.UNKNOWN) { "No se detect\u00f3 Mono ni IL2CPP" }
                 require(info.backend != Backend.IL2CPP) {
-                    "IL2CPP de PC: GameAssembly.dll es código x86-64 ya compilado y no puede ejecutarse en ARM64. " +
-                    "Opciones: recompilar desde el proyecto Unity original o usar la versión de Android del juego (modo APK)."
+                    "IL2CPP de PC: GameAssembly.dll es c\u00f3digo x86-64 ya compilado y no puede ejecutarse en ARM64. " +
+                    "Opciones: recompilar desde el proyecto Unity original o usar la versi\u00f3n de Android del juego (modo APK)."
                 }
+                TemplateStore.ensure(applicationContext, info, progress)
                 val q = MemoryGuard.recommend(applicationContext, cfg.quality)
                 ApkPackager(applicationContext, cfg.copy(quality = q), info).build(progress)
             }

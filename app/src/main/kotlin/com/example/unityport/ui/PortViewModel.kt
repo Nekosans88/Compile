@@ -18,7 +18,7 @@ data class UiState(
     val treeUri: Uri? = null, val pkg: String = "com.port.mygame", val name: String = "My Game",
     val iconUri: Uri? = null, val quality: Quality = Quality.MEDIUM,
     val buttons: List<TouchButton> = PortConfig("", "", "").buttons,
-    val sourceIsApk: Boolean = false, val running: Boolean = false, val pct: Int = 0, val msg: String = "", val error: String? = null, val apk: File? = null
+    val sourceIsApk: Boolean = false, val sourceIsZip: Boolean = false, val running: Boolean = false, val pct: Int = 0, val msg: String = "", val error: String? = null, val apk: File? = null
 )
 
 /** mode: 0 sistema, 1 oscuro, 2 claro. bgStamp = 0 si no hay fondo. */
@@ -41,8 +41,36 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
     } }
     fun clearBackground() { Background.clear(getApplication()); prefs.edit().putLong("bg", 0L).apply(); _look.update { it.copy(bgStamp = 0L) } }
 
-    fun setTree(u: Uri) = _s.update { it.copy(treeUri = u, sourceIsApk = false) }
-    fun setApk(u: Uri) = _s.update { it.copy(treeUri = u, sourceIsApk = true) }
+    data class TplState(
+        val list: List<String> = emptyList(), val useInstalled: Boolean = true, val useRemote: Boolean = true,
+        val close: Boolean = false, val url: String = TemplateStore.DEFAULT_URL, val msg: String? = null, val busy: Boolean = false
+    )
+    private val tprefs = app.getSharedPreferences("templates", 0)
+    private val _tpl = MutableStateFlow(TplState(
+        list = TemplateStore.list(app), useInstalled = tprefs.getBoolean("installed", true),
+        useRemote = tprefs.getBoolean("remote", true), close = tprefs.getBoolean("close", false),
+        url = tprefs.getString("url", TemplateStore.DEFAULT_URL) ?: TemplateStore.DEFAULT_URL))
+    val tpl = _tpl.asStateFlow()
+    fun setUseInstalled(v: Boolean) { tprefs.edit().putBoolean("installed", v).apply(); _tpl.update { it.copy(useInstalled = v) } }
+    fun setUseRemote(v: Boolean) { tprefs.edit().putBoolean("remote", v).apply(); _tpl.update { it.copy(useRemote = v) } }
+    fun setClose(v: Boolean) { tprefs.edit().putBoolean("close", v).apply(); _tpl.update { it.copy(close = v) } }
+    fun setTplUrl(v: String) { tprefs.edit().putString("url", v).apply(); _tpl.update { it.copy(url = v) } }
+    fun deleteTemplate(name: String) {
+        File(TemplateStore.dir(getApplication()), name).delete()
+        _tpl.update { it.copy(list = TemplateStore.list(getApplication())) }
+    }
+    fun importTemplate(u: Uri) {
+        _tpl.update { it.copy(busy = true, msg = "Analizando el APK…") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val r = runCatching { TemplateStore.importFromUri(getApplication(), u) }
+            _tpl.update { st -> st.copy(busy = false, list = TemplateStore.list(getApplication()),
+                msg = r.fold({ "Plantilla guardada: ${it.version} (${it.backend.name.lowercase()})" }, { "No se pudo importar: ${it.message}" })) }
+        }
+    }
+
+    fun setTree(u: Uri) = _s.update { it.copy(treeUri = u, sourceIsApk = false, sourceIsZip = false) }
+    fun setApk(u: Uri) = _s.update { it.copy(treeUri = u, sourceIsApk = true, sourceIsZip = false) }
+    fun setZip(u: Uri) = _s.update { it.copy(treeUri = u, sourceIsApk = false, sourceIsZip = true) }
     fun setPkg(v: String) = _s.update { it.copy(pkg = v) }
     fun setName(v: String) = _s.update { it.copy(name = v) }
     fun setIcon(u: Uri?) = _s.update { it.copy(iconUri = u) }
@@ -54,7 +82,8 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
         val s = _s.value
         val validPkg = Regex("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$").matches(s.pkg)
         if (s.treeUri == null || !validPkg) { _s.update { it.copy(error = "Carpeta o paquete inválido") }; return }
-        val cfg = PortConfig(s.treeUri.toString(), s.pkg, s.name, s.iconUri?.toString(), s.sourceIsApk, s.quality, s.buttons)
+        val cfg = PortConfig(gameTreeUri = s.treeUri.toString(), packageName = s.pkg, appName = s.name, iconUri = s.iconUri?.toString(),
+            sourceIsApk = s.sourceIsApk, sourceIsZip = s.sourceIsZip, quality = s.quality, buttons = s.buttons)
         val req = PortWorker.request(Json.encodeToString(PortConfig.serializer(), cfg))
         wm.enqueue(req)
         _s.update { it.copy(running = true, error = null, apk = null, pct = 0) }

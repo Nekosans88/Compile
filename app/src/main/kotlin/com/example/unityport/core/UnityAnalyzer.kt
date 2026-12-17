@@ -24,7 +24,42 @@ class UnityAnalyzer(private val ctx: Context) {
             ?: error("No hay globalgamemanagers/level0/resources.assets. Archivos: $names")
         val head = ctx.contentResolver.openInputStream(header.uri)!!.use { readN(it, 512) }
         val p = parseHead(head) ?: error("Cabecera Unity no reconocida")
-        return UnityInfo(p.second, backend, p.third, p.first)
+        val exe = root.listFiles().firstOrNull {
+            val n = it.name.orEmpty(); n.endsWith(".exe", true) && !n.startsWith("UnityCrashHandler", true) }?.name
+        return UnityInfo(p.second, backend, p.third, p.first, exeName = exe)
+    }
+
+    /** ZIP de un juego de PC. Se lee en streaming, sin extraer a disco. */
+    fun analyzeZip(zipUri: Uri): UnityInfo {
+        var mono = false; var il2cpp = false; var exe: String? = null
+        var head: ByteArray? = null; var rank = Int.MAX_VALUE
+        val order = listOf("globalgamemanagers", "data.unity3d", "level0", "resources.assets")
+        ctx.contentResolver.openInputStream(zipUri)!!.use { raw ->
+            ZipInputStream(raw.buffered(1 shl 16)).use { zis ->
+                var e = zis.nextEntry
+                while (e != null) {
+                    if (!e.isDirectory) {
+                        val rel = PcPaths.relUnderData(e.name)
+                        if (rel != null) {
+                            when {
+                                rel == "Managed/Assembly-CSharp.dll" -> mono = true
+                                rel == "il2cpp_data/Metadata/global-metadata.dat" -> il2cpp = true
+                                else -> { val r = order.indexOf(rel)
+                                    if (r in 0 until rank) { head = readN(zis, 512); rank = r } }
+                            }
+                        } else {
+                            val base = e.name.replace('\\', '/').substringAfterLast('/')
+                            if (base == "GameAssembly.dll") il2cpp = true
+                            if (exe == null && base.endsWith(".exe", true) && !base.startsWith("UnityCrashHandler", true)) exe = base
+                        }
+                    }
+                    e = zis.nextEntry
+                }
+            }
+        }
+        val backend = if (il2cpp) Backend.IL2CPP else if (mono) Backend.MONO else Backend.UNKNOWN
+        val p = head?.let { parseHead(it) } ?: error("El ZIP no contiene una carpeta *_Data de Unity reconocible")
+        return UnityInfo(p.second, backend, p.third, p.first, exeName = exe)
     }
 
     /** APK de Android ya compilado (Mono o IL2CPP). No hay que extraerlo: se lee el ZIP en streaming. */
@@ -60,7 +95,7 @@ class UnityAnalyzer(private val ctx: Context) {
     }
 
     /** Devuelve (formatVersion, unityVersion, buildTarget). Soporta SerializedFile y UnityFS. */
-    private fun parseHead(h: ByteArray): Triple<Int, String, Int>? {
+    internal fun parseHead(h: ByteArray): Triple<Int, String, Int>? {
         if (h.size > 12 && String(h, 0, 7, Charsets.ISO_8859_1) == "UnityFS") {
             val fmt = ((h[8].toInt() and 255) shl 24) or ((h[9].toInt() and 255) shl 16) or
                 ((h[10].toInt() and 255) shl 8) or (h[11].toInt() and 255)

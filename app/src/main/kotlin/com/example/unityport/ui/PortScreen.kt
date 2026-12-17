@@ -33,12 +33,16 @@ import kotlinx.coroutines.withContext
 fun PortScreen(vm: PortViewModel) {
     val s by vm.state.collectAsStateWithLifecycle()
     val look by vm.look.collectAsStateWithLifecycle()
+    val tpl by vm.tpl.collectAsStateWithLifecycle()
     val ctx = LocalContext.current
 
     val pickDir = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { u ->
         u?.let { ctx.contentResolver.takePersistableUriPermission(it, 1); vm.setTree(it) } }
     val pickApk = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
         u?.let { ctx.contentResolver.takePersistableUriPermission(it, 1); vm.setApk(it) } }
+    val pickZip = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
+        u?.let { ctx.contentResolver.takePersistableUriPermission(it, 1); vm.setZip(it) } }
+    val pickTpl = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> u?.let(vm::importTemplate) }
     val pickIcon = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { vm.setIcon(it) }
     val pickBg = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u -> u?.let(vm::setBackground) }
 
@@ -46,6 +50,7 @@ fun PortScreen(vm: PortViewModel) {
         value = if (look.bgStamp == 0L) null else withContext(Dispatchers.IO) { Background.load(ctx) }
     }
     var showLook by remember { mutableStateOf(false) }
+    var showTpl by remember { mutableStateOf(false) }
     val scheme = MaterialTheme.colorScheme
 
     Box(Modifier.fillMaxSize().background(scheme.background)) {
@@ -59,7 +64,10 @@ fun PortScreen(vm: PortViewModel) {
                 TopAppBar(
                     title = { Text("Unity Port") },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
-                    actions = { TextButton(onClick = { showLook = !showLook }) { Text("Apariencia") } }
+                    actions = {
+                        TextButton(onClick = { showTpl = !showTpl }) { Text("Plantillas") }
+                        TextButton(onClick = { showLook = !showLook }) { Text("Apariencia") }
+                    }
                 )
             }
         ) { pad ->
@@ -84,10 +92,39 @@ fun PortScreen(vm: PortViewModel) {
                     }
                 }
 
+                if (showTpl) Panel {
+                    Text("Plantillas de Unity")
+                    Text("Es el motor de Android de la misma versión que el juego. Guardadas: " + if (tpl.list.isEmpty()) "ninguna" else "")
+                    tpl.list.forEach { n ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(n, Modifier.weight(1f))
+                            TextButton(onClick = { vm.deleteTemplate(n) }) { Text("Borrar") }
+                        }
+                    }
+                    Button(onClick = { pickTpl.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }, enabled = !tpl.busy) {
+                        Text("Importar desde un APK de Unity")
+                    }
+                    tpl.msg?.let { Text(it) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Switch(tpl.useInstalled, vm::setUseInstalled); Spacer(Modifier.width(8.dp))
+                        Text("Buscar la plantilla en mis apps instaladas", Modifier.weight(1f))
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Switch(tpl.useRemote, vm::setUseRemote); Spacer(Modifier.width(8.dp))
+                        Text("Descargar plantillas de mi servidor", Modifier.weight(1f))
+                    }
+                    if (tpl.useRemote) OutlinedTextField(tpl.url, vm::setTplUrl, label = { Text("URL base del servidor") }, modifier = Modifier.fillMaxWidth())
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Switch(tpl.close, vm::setClose); Spacer(Modifier.width(8.dp))
+                        Text("Aceptar versión parecida (mismo año.minor); puede fallar", Modifier.weight(1f))
+                    }
+                }
+
                 Panel {
-                    Button(onClick = { pickDir.launch(null) }) { Text("Carpeta de juego (PC, Mono)") }
+                    Button(onClick = { pickDir.launch(null) }) { Text("Carpeta de juego PC (con su .exe)") }
+                    Button(onClick = { pickZip.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }) { Text("ZIP de juego PC (.zip)") }
                     Button(onClick = { pickApk.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }) { Text("APK de Android (Mono o IL2CPP)") }
-                    s.treeUri?.let { Text((if (s.sourceIsApk) "APK: " else "Carpeta: ") + (it.lastPathSegment ?: it.toString())) }
+                    s.treeUri?.let { Text((if (s.sourceIsApk) "APK: " else if (s.sourceIsZip) "ZIP: " else "Carpeta: ") + (it.lastPathSegment ?: it.toString())) }
                     OutlinedTextField(s.name, vm::setName, label = { Text("Nombre") }, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(s.pkg, vm::setPkg, label = { Text("Paquete") }, modifier = Modifier.fillMaxWidth())
                     OutlinedButton(onClick = { pickIcon.launch("image/*") }) { Text(if (s.iconUri == null) "Elegir icono" else "Icono ✓") }
@@ -95,7 +132,7 @@ fun PortScreen(vm: PortViewModel) {
                     SingleChoiceSegmentedButtonRow {
                         Quality.entries.forEachIndexed { i, q -> SegmentedButton(s.quality == q, { vm.setQuality(q) }, SegmentedButtonDefaults.itemShape(i, Quality.entries.size)) { Text(q.name) } }
                     }
-                    Text("Botones táctiles (arrastra)")
+                    Text("Controles por defecto (arrastra). Dentro del juego creado tendrás un menú ⚙ para modificarlos.")
                     ButtonEditor(s, vm)
                     if (s.running) { LinearProgressIndicator(progress = { s.pct / 100f }, Modifier.fillMaxWidth()); Text("${s.pct}% · ${s.msg}") }
                     s.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
