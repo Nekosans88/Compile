@@ -35,6 +35,7 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.Map;
 
 /**
@@ -52,6 +53,7 @@ public class WebGameActivity extends Activity {
     private String kind = "html5";
     private final ArrayList<String> log = new ArrayList<>();
     private int errors = 0;
+    private final AtomicInteger reqCount = new AtomicInteger();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -111,7 +113,6 @@ public class WebGameActivity extends Activity {
         }
         web.loadUrl("https://" + HOST + "/" + entry);
         web.requestFocus();
-        if (kind.equals("tyrano")) diagnoseTyrano();
     }
 
     // ---------- registro ----------
@@ -156,6 +157,26 @@ public class WebGameActivity extends Activity {
                 })
                 .setNeutralButton("Recargar", (d, w) -> web.loadUrl("https://" + HOST + "/" + entry))
                 .setNegativeButton("Cerrar", null).show();
+    }
+
+    /** Foto del estado de la p\u00E1gina y del motor TyranoScript, para saber por qu\u00E9 se ve negro. */
+    private static final String SNAPSHOT_JS =
+        "(function(){var o=[];try{"
+        + "o.push('ventana='+innerWidth+'x'+innerHeight+' dpr='+devicePixelRatio);"
+        + "o.push('body hijos='+document.body.children.length+' canvas='+document.getElementsByTagName('canvas').length+' img='+document.images.length);"
+        + "var tb=document.getElementById('tyrano_base');"
+        + "if(tb){var r=tb.getBoundingClientRect();var cs=getComputedStyle(tb);"
+        + "o.push('tyrano_base '+Math.round(r.width)+'x'+Math.round(r.height)+' en '+Math.round(r.left)+','+Math.round(r.top)"
+        + "+' display='+cs.display+' visibility='+cs.visibility+' opacity='+cs.opacity+' hijos='+tb.children.length)}"
+        + "else{o.push('SIN #tyrano_base')}"
+        + "if(window.TYRANO&&TYRANO.kag){var s=TYRANO.kag.stat;"
+        + "o.push('kag escenario='+s.current_scenario+' stop='+s.is_stop+' wait='+s.is_wait+' strong_stop='+s.is_strong_stop+' load_scenario='+s.is_load_scenario)}"
+        + "else{o.push('TYRANO='+typeof window.TYRANO)}"
+        + "o.push('texto='+(document.body.innerText||'').replace(/\\s+/g,' ').substring(0,100))"
+        + "}catch(e){o.push('snapshot err '+e)}return o.join(' | ')})()";
+
+    private void snapshot(final int ms) {
+        web.postDelayed(() -> web.evaluateJavascript(SNAPSHOT_JS, v -> addLog("estado +" + (ms / 1000) + "s: " + v)), ms);
     }
 
     private static byte[] readAll(InputStream in) throws IOException {
@@ -264,6 +285,7 @@ public class WebGameActivity extends Activity {
             }
             try {
                 InputStream in = getAssets().open("www/" + path);
+                if (reqCount.incrementAndGet() <= 150) addLog("GET " + path);
                 String mime = mimeOf(path);
                 boolean text = mime.startsWith("text/") || mime.equals("application/javascript") || mime.equals("application/json");
                 return new WebResourceResponse(mime, text ? "UTF-8" : null, 200, "OK", headers, in);
@@ -285,6 +307,7 @@ public class WebGameActivity extends Activity {
                     + "r.push('localStorage=ok')}catch(e){r.push('localStorage=FALLA '+e)}"
                     + "r.push('require='+typeof require);r.push('process='+typeof process);r.push(location.protocol);"
                     + "return r.join(' | ')})()", value -> addLog("entorno: " + value));
+            snapshot(3000); snapshot(8000); snapshot(15000);
         }
 
         @Override
