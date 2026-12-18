@@ -43,12 +43,18 @@ class PortWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
             val apk = if (cfg.sourceIsApk) {
                 val info = an.analyzeApk(uri)
                 require(info.backend != Backend.UNKNOWN) { "El APK no parece de Unity (sin Mono ni IL2CPP)" }
-                require(info.hasArm64) { "El APK no incluye ARM64 (arm64-v8a). Esta app solo soporta 64 bits." }
+                require(info.hasArm64) { "El APK no trae librer\u00edas para este tel\u00e9fono (${Abi.primary})." }
                 if (info.backend == Backend.IL2CPP) require(info.metadataVersion != null) {
                     "global-metadata.dat ausente, cifrado o con formato no est\u00e1ndar (protecci\u00f3n anti-mod)."
                 }
                 ApkRepacker(applicationContext, cfg).build(progress)
             } else {
+                val web = WebGameBuilder(applicationContext, cfg)
+                val webKind = web.probe()
+                if (webKind != null) {
+                    progress(3, "Juego web detectado: ${webKind.label}")
+                    web.build(progress)
+                } else {
                 val info = if (cfg.sourceIsZip) an.analyzeZip(uri) else an.analyze(uri)
                 info.exeName?.let { progress(3, "Ejecutable detectado: $it (no se incluye en el APK)") }
                 require(info.backend != Backend.UNKNOWN) { "No se detect\u00f3 Mono ni IL2CPP" }
@@ -59,6 +65,7 @@ class PortWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
                 TemplateStore.ensure(applicationContext, info, progress)
                 val q = MemoryGuard.recommend(applicationContext, cfg.quality)
                 ApkPackager(applicationContext, cfg.copy(quality = q), info).build(progress)
+                }
             }
             Result.success(workDataOf(KEY_APK to apk.path))
         } catch (e: Throwable) {

@@ -64,7 +64,7 @@ class UnityAnalyzer(private val ctx: Context) {
 
     /** APK de Android ya compilado (Mono o IL2CPP). No hay que extraerlo: se lee el ZIP en streaming. */
     fun analyzeApk(apkUri: Uri): UnityInfo {
-        var il2cpp = false; var mono = false; var arm64 = false
+        var il2cpp = false; var mono = false; var arm64 = false; var v7 = false
         var metaVer: Int? = null; var head: ByteArray? = null
         ctx.contentResolver.openInputStream(apkUri)!!.use { raw ->
             ZipInputStream(raw.buffered(1 shl 16)).use { zis ->
@@ -72,6 +72,8 @@ class UnityAnalyzer(private val ctx: Context) {
                 while (e != null) {
                     when (e.name) {
                         "lib/arm64-v8a/libunity.so" -> arm64 = true
+                        "lib/armeabi-v7a/libunity.so" -> v7 = true
+                        "lib/armeabi-v7a/libil2cpp.so" -> { il2cpp = true; v7 = true }
                         "lib/arm64-v8a/libil2cpp.so" -> { il2cpp = true; arm64 = true }
                         "assets/bin/Data/Managed/Assembly-CSharp.dll" -> mono = true
                         "assets/bin/Data/Managed/Metadata/global-metadata.dat" ->
@@ -85,7 +87,7 @@ class UnityAnalyzer(private val ctx: Context) {
         }
         val backend = if (il2cpp) Backend.IL2CPP else if (mono) Backend.MONO else Backend.UNKNOWN
         val p = head?.let { parseHead(it) }
-        return UnityInfo(p?.second ?: "desconocida", backend, 13, p?.first ?: 0, arm64, metaVer)
+        return UnityInfo(p?.second ?: "desconocida", backend, 13, p?.first ?: 0, (if (Abi.is64) arm64 || v7 else v7), metaVer)
     }
 
     private fun readN(s: InputStream, n: Int): ByteArray {

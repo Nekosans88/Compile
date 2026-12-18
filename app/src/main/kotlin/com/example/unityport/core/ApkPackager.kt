@@ -136,7 +136,9 @@ class ApkPackager(private val ctx: Context, private val cfg: PortConfig, private
     }
 
     private fun run(cmd: List<String>) {
-        val p = ProcessBuilder(cmd).redirectErrorStream(true).start()
+        val p = try { ProcessBuilder(cmd).redirectErrorStream(true).start() } catch (e: java.io.IOException) {
+            error("No se puede ejecutar ${File(cmd[0]).name} en este tel\u00e9fono (${Abi.primary}): faltan binarios para esa arquitectura.")
+        }
         val log = p.inputStream.bufferedReader().readText()
         check(p.waitFor() == 0) { "Falló ${File(cmd[0]).name}: $log" }
     }

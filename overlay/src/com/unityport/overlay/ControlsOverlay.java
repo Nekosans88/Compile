@@ -188,6 +188,12 @@ final class ControlsOverlay extends FrameLayout {
         act.dispatchKeyEvent(ev);
     }
 
+    /** Pulsación breve (la usa el botón Atrás del visor web). */
+    void tap(final String key) {
+        inject(key, true);
+        postDelayed(new Runnable() { @Override public void run() { inject(key, false); } }, 90);
+    }
+
     // ---------- botón ----------
     private final class BtnView extends View {
         final Btn b;

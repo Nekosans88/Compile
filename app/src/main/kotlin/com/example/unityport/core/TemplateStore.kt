@@ -35,10 +35,12 @@ object TemplateStore {
 
     /** Devuelve versión y backend si el archivo es un runtime Unity ARM64 utilizable; null si no. */
     fun inspect(ctx: Context, base: File, splits: List<File> = emptyList()): TemplateInfo? = try {
-        var arm64 = false; var il2cpp = false; var mono = false; var head: ByteArray? = null
+        var arm64 = false; var v7 = false; var il2cpp = false; var mono = false; var head: ByteArray? = null
         ZipFile(base).use { z ->
             if (z.getEntry("lib/arm64-v8a/libunity.so") != null) arm64 = true
+            if (z.getEntry("lib/armeabi-v7a/libunity.so") != null) v7 = true
             if (z.getEntry("lib/arm64-v8a/libil2cpp.so") != null) il2cpp = true
+            if (z.getEntry("lib/armeabi-v7a/libil2cpp.so") != null) il2cpp = true
             if (z.getEntry("assets/bin/Data/Managed/mscorlib.dll") != null) mono = true
             for (n in listOf("assets/bin/Data/globalgamemanagers", "assets/bin/Data/data.unity3d")) {
                 val e = z.getEntry(n) ?: continue
@@ -48,10 +50,12 @@ object TemplateStore {
         }
         for (s in splits) ZipFile(s).use { z ->
             if (z.getEntry("lib/arm64-v8a/libunity.so") != null) arm64 = true
+            if (z.getEntry("lib/armeabi-v7a/libunity.so") != null) v7 = true
             if (z.getEntry("lib/arm64-v8a/libil2cpp.so") != null) il2cpp = true
+            if (z.getEntry("lib/armeabi-v7a/libil2cpp.so") != null) il2cpp = true
         }
         val p = head?.let { UnityAnalyzer(ctx).parseHead(it) }
-        if (!arm64 || p == null) null else {
+        if (!(if (Abi.is64) arm64 || v7 else v7) || p == null) null else {
             val b = if (il2cpp) Backend.IL2CPP else if (mono) Backend.MONO else null
             b?.let { TemplateInfo(p.second, it) }
         }
