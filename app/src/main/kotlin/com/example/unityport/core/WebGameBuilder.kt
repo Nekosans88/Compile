@@ -19,23 +19,96 @@ enum class WebKind(val label: String) {
 }
 
 /**
- * Empaqueta un juego web (RPG Maker MV/MZ o HTML5) en un APK propio: WebView + archivos en assets/www.
- * No usa Unity ni plantillas, y no tiene código nativo: funciona en teléfonos de 32 y 64 bits.
+ * Empaqueta un juego web (RPG Maker MV/MZ, TyranoScript o HTML5) en un APK propio: WebView + assets/www.
+ * Fuentes admitidas: carpeta con index.html, ZIP, y juegos de NW.js empaquetados (package.nw o .exe con ZIP pegado).
+ * No usa Unity ni plantillas y no tiene código nativo: funciona en teléfonos de 32 y 64 bits.
  */
 class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
     private val work = File(ctx.filesDir, "work_web").apply { deleteRecursively(); mkdirs() }
-    private var zip: ZipFile? = null
-    private var zipPrefix = ""
-    private var folderRoot: DocumentFile? = null
     private val zipCopy = File(ctx.cacheDir, "web_src.zip")
+    private val nwCopy = File(ctx.cacheDir, "nw_src.bin")
+    private var archive: Archive? = null
+    private var prefix = ""
+    private var folderRoot: DocumentFile? = null
+    private var sample: List<String> = emptyList()
     var kind: WebKind = WebKind.HTML5
         private set
 
     /** Devuelve el tipo de juego web, o null si no lo es (entonces se prueba el flujo Unity). */
     fun probe(): WebKind? = if (cfg.sourceIsZip) probeZip() else probeFolder()
 
+    fun release() {
+        runCatching { archive?.close() }
+        archive = null
+        zipCopy.delete(); nwCopy.delete()
+    }
+
+    /** Si el contenido es de otro motor conocido (no soportado), devuelve su nombre para dar un aviso claro. */
+    fun unsupportedEngine(): String? {
+        if (sample.any { p -> p.split('/').any { it.endsWith("_data") } }) return null // Unity
+        fun has(pred: (String) -> Boolean) = sample.any(pred)
+        return when {
+            has { it.endsWith("rpg_rt.exe") || it.endsWith("rpg_rt.ldb") || it.endsWith(".lmu") } -> "RPG Maker 2000/2003 (necesita el motor EasyRPG)"
+            has { it.endsWith(".rgss3a") || it.endsWith(".rgss2a") || it.endsWith(".rgssad") || it.endsWith(".rvdata2") || it.endsWith(".rxdata") || it.endsWith(".rvdata") } -> "RPG Maker XP/VX/VX Ace (necesita un motor Ruby como mkxp)"
+            has { it.endsWith("data.win") || it.endsWith("game.droid") } -> "GameMaker"
+            has { it.endsWith(".pck") } -> "Godot"
+            has { it.contains("renpy/") || it.endsWith(".rpa") || it.endsWith(".rpyc") } -> "Ren'Py"
+            has { it.endsWith(".xp3") } -> "Kirikiri / KAG"
+            has { it.endsWith("data.wolf") || it.contains("basicdata/") } -> "Wolf RPG Editor"
+            has { it.endsWith(".swf") } -> "Flash (SWF)"
+            else -> null
+        }
+    }
+
+    private fun detectKind(names: Set<String>, prefix: String): WebKind = when {
+        names.any { it.startsWith("${prefix}tyrano/") } -> WebKind.TYRANO
+        "${prefix}js/rmmz_core.js" in names -> WebKind.RPG_MZ
+        "${prefix}js/rpg_core.js" in names -> WebKind.RPG_MV
+        else -> WebKind.HTML5
+    }
+
+    /** Acepta el archivo si tiene index.html y no es Unity. */
+    private fun setupArchive(a: Archive): Boolean {
+        val names = a.names
+        sample = names.map { it.lowercase() }
+        if (names.any { n -> n.split('/').any { it.endsWith("_Data") } }) return false
+        val idx = names.filter { it == "index.html" || it.endsWith("/index.html") }
+            .sortedWith(compareBy({ if (it.endsWith("www/index.html")) 0 else 1 }, { n -> n.count { it == '/' } }))
+            .firstOrNull() ?: return false
+        archive = a
+        prefix = idx.removeSuffix("index.html")
+        kind = detectKind(names.toHashSet(), prefix)
+        return true
+    }
+
+    private fun probeZip(): WebKind? {
+        ctx.contentResolver.openInputStream(Uri.parse(cfg.gameTreeUri))!!.use { i -> zipCopy.outputStream().use { i.copyTo(it) } }
+        val a = JavaZipArchive(ZipFile(zipCopy))
+        if (setupArchive(a)) return kind
+        a.close()
+        return null
+    }
+
+    private fun collectSample(root: DocumentFile): List<String> {
+        val out = ArrayList<String>()
+        var level = listOf(root to "")
+        repeat(3) {
+            val next = ArrayList<Pair<DocumentFile, String>>()
+            for ((d, rel) in level) for (f in d.listFiles()) {
+                val n = f.name ?: continue
+                val r = if (rel.isEmpty()) n else "$rel/$n"
+                out += r.lowercase()
+                if (f.isDirectory) next += f to r
+                if (out.size > 800) return out
+            }
+            level = next
+        }
+        return out
+    }
+
     private fun probeFolder(): WebKind? {
         val root = DocumentFile.fromTreeUri(ctx, Uri.parse(cfg.gameTreeUri)) ?: return null
+        sample = collectSample(root)
         if (root.listFiles().any { it.name?.endsWith("_Data") == true }) return null
         var level = listOf(root)
         repeat(4) {
@@ -53,27 +126,24 @@ class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
             }
             level = level.flatMap { d -> d.listFiles().filter { it.isDirectory } }
         }
-        return null
+        return probeNw(root)
     }
 
-    private fun probeZip(): WebKind? {
-        ctx.contentResolver.openInputStream(Uri.parse(cfg.gameTreeUri))!!.use { i -> zipCopy.outputStream().use { i.copyTo(it) } }
-        val z = ZipFile(zipCopy)
-        val names = z.entries().asSequence().filter { !it.isDirectory }.map { it.name.replace('\\', '/') }.toList()
-        if (names.any { n -> n.split('/').any { it.endsWith("_Data") } }) { z.close(); return null }
-        val idx = names.filter { it == "index.html" || it.endsWith("/index.html") }
-            .sortedWith(compareBy({ if (it.endsWith("www/index.html")) 0 else 1 }, { n -> n.count { it == '/' } }))
-            .firstOrNull()
-        if (idx == null) { z.close(); return null }
-        zip = z
-        zipPrefix = idx.removeSuffix("index.html")
-        kind = when {
-            names.any { it.startsWith("${zipPrefix}tyrano/") } -> WebKind.TYRANO
-            "${zipPrefix}js/rmmz_core.js" in names -> WebKind.RPG_MZ
-            "${zipPrefix}js/rpg_core.js" in names -> WebKind.RPG_MV
-            else -> WebKind.HTML5
+    /** NW.js empaquetado: package.nw / *.nw, o un .exe con el ZIP del juego pegado al final. */
+    private fun probeNw(root: DocumentFile): WebKind? {
+        val cands = root.listFiles().filter { f ->
+            val n = f.name?.lowercase() ?: return@filter false
+            f.isFile && (n.endsWith(".nw") ||
+                (n.endsWith(".exe") && f.length() in 5_000_000L..900_000_000L && !n.startsWith("unins") && !n.startsWith("unitycrash")))
+        }.sortedWith(compareBy({ if (it.name!!.lowercase().endsWith(".nw")) 0 else 1 }, { -it.length() })).take(3)
+        for (f in cands) {
+            nwCopy.delete()
+            ctx.contentResolver.openInputStream(f.uri)?.use { i -> nwCopy.outputStream().use { i.copyTo(it) } } ?: continue
+            val a = PrefixedZipArchive.openOrNull(nwCopy) ?: continue
+            if (setupArchive(a)) return kind
+            a.close()
         }
-        return kind
+        return null
     }
 
     /** Archivos de NW.js / Electron y ejecutables de Windows que no sirven dentro de un WebView. */
@@ -101,6 +171,7 @@ class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
             progress(15, "Empaquetando ${kind.label}")
             val unsigned = File(work, "unsigned.apk")
             var count = 0
+            var lastUi = 0L
             ZipOutputStream(unsigned.outputStream().buffered(1 shl 16)).use { out ->
                 out.setLevel(Deflater.BEST_SPEED)
                 if (base != null) {
@@ -128,14 +199,16 @@ class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
                     val path = "assets/www/$rel"
                     if (!seen.add(path)) return
                     out.putNextEntry(ZipEntry(path)); open().use { it.copyTo(out) }; out.closeEntry()
-                    if (++count % 100 == 0) progress(15 + minOf(50, count / 40), "Copiados $count archivos")
-                }
-                val z = zip
-                if (z != null) {
-                    z.entries().asSequence().filter { !it.isDirectory }.forEach { e ->
-                        val n = e.name.replace('\\', '/')
-                        if (n.startsWith(zipPrefix)) add(n.removePrefix(zipPrefix)) { z.getInputStream(e) }
+                    count++
+                    val now = System.currentTimeMillis()
+                    if (now - lastUi > 500) {
+                        lastUi = now
+                        progress(15 + minOf(50, count / 25), "Copiados $count archivos · ${rel.substringAfterLast('/')}")
                     }
+                }
+                val a = archive
+                if (a != null) {
+                    a.names.forEach { n -> if (n.startsWith(prefix)) add(n.removePrefix(prefix)) { a.open(n) } }
                 } else {
                     fun walk(d: DocumentFile, rel: String) {
                         d.listFiles().forEach { f ->
@@ -161,11 +234,11 @@ class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
             progress(100, "APK listo")
             return signed
         } finally {
-            zip?.close(); zipCopy.delete()
+            release()
         }
     }
 
-    /** Camino con aapt2 (soporta icono). Devuelve null si algo falla; entonces se usa el manifiesto AXML. */
+    /** Camino con aapt2 (soporta icono). Si algo falla se usa el manifiesto AXML propio. */
     private fun aaptManifest(): File {
         val dir = File(work, "m").apply { mkdirs() }
         val iconPng = prepareIcon(dir)

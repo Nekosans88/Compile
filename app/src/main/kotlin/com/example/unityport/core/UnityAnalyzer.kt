@@ -21,7 +21,7 @@ class UnityAnalyzer(private val ctx: Context) {
         }
         val header = listOf("globalgamemanagers", "level0", "resources.assets", "data.unity3d")
             .firstNotNullOfOrNull { n -> data.findFile(n) ?: root.findFile(n) }
-            ?: error("No hay globalgamemanagers/level0/resources.assets. Archivos: $names")
+            ?: error("No se reconoce el juego: no es Unity (carpeta *_Data), ni web (index.html), ni NW.js empaquetado. Archivos en la carpeta: ${names.take(12)}")
         val head = ctx.contentResolver.openInputStream(header.uri)!!.use { readN(it, 512) }
         val p = parseHead(head) ?: error("Cabecera Unity no reconocida")
         val exe = root.listFiles().firstOrNull {

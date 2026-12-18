@@ -54,6 +54,8 @@ public class WebGameActivity extends Activity {
     private final ArrayList<String> log = new ArrayList<>();
     private int errors = 0;
     private final AtomicInteger reqCount = new AtomicInteger();
+    private final AtomicInteger aliasCount = new AtomicInteger();
+    private final HashMap<String, String[]> dirCache = new HashMap<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -179,6 +181,91 @@ public class WebGameActivity extends Activity {
         web.postDelayed(() -> web.evaluateJavascript(SNAPSHOT_JS, v -> addLog("estado +" + (ms / 1000) + "s: " + v)), ms);
     }
 
+    // ---------- resoluci\u00F3n de archivos ----------
+    private String[] listDir(String dir) {
+        synchronized (dirCache) {
+            String[] r = dirCache.get(dir);
+            if (r == null) {
+                try { r = getAssets().list(dir.isEmpty() ? "www" : "www/" + dir); } catch (IOException e) { r = null; }
+                if (r == null) r = new String[0];
+                dirCache.put(dir, r);
+            }
+            return r;
+        }
+    }
+
+    private String matchDir(String dir) {
+        String cur = "";
+        for (String p : dir.split("/")) {
+            String[] list = listDir(cur);
+            String found = null;
+            for (String f : list) if (f.equals(p)) { found = f; break; }
+            if (found == null) for (String f : list) if (f.equalsIgnoreCase(p)) { found = f; break; }
+            if (found == null) return null;
+            cur = cur.isEmpty() ? found : cur + "/" + found;
+        }
+        return cur;
+    }
+
+    /** Windows no distingue may\u00FAsculas; Android s\u00ED. Devuelve la ruta real del archivo o null. */
+    private String matchCase(String path) {
+        int slash = path.lastIndexOf('/');
+        String dir = slash < 0 ? "" : path.substring(0, slash);
+        String name = slash < 0 ? path : path.substring(slash + 1);
+        String realDir = dir.isEmpty() ? "" : matchDir(dir);
+        if (realDir == null) return null;
+        String[] list = listDir(realDir);
+        for (String f : list) if (f.equals(name)) return realDir.isEmpty() ? f : realDir + "/" + f;
+        for (String f : list) if (f.equalsIgnoreCase(name)) return realDir.isEmpty() ? f : realDir + "/" + f;
+        return null;
+    }
+
+    /**
+     * RPG Maker pide .m4a en m\u00F3viles, pero los juegos de PC suelen traer solo .ogg.
+     * Si falta el m4a se sirve el ogg (WebAudio lo decodifica igual).
+     */
+    private String resolveAsset(String path) {
+        String r = matchCase(path);
+        if (r != null) return r;
+        String low = path.toLowerCase();
+        String alt = null;
+        if (low.endsWith(".m4a")) alt = path.substring(0, path.length() - 4) + ".ogg";
+        else if (low.endsWith(".rpgmvm")) alt = path.substring(0, path.length() - 7) + ".rpgmvo";
+        else if (low.endsWith(".m4a_")) alt = path.substring(0, path.length() - 5) + ".ogg_";
+        return alt == null ? null : matchCase(alt);
+    }
+
+    private static final String HEAD_SNIPPET =
+        "<style>html,body{touch-action:none;overscroll-behavior:none;-webkit-user-select:none;user-select:none;"
+        + "-webkit-tap-highlight-color:transparent}</style>"
+        + "<script>(function(){var a=EventTarget.prototype.addEventListener;"
+        + "EventTarget.prototype.addEventListener=function(t,f,o){"
+        + "if(t==='touchstart'||t==='touchmove'||t==='touchend'||t==='wheel'||t==='mousewheel'){"
+        + "if(o===undefined||o===null||typeof o==='boolean'){o={capture:!!o,passive:false}}"
+        + "else if(typeof o==='object'){o=Object.assign({},o,{passive:false})}}"
+        + "return a.call(this,t,f,o)}})();</script>";
+
+    /** Inserta el fragmento justo despu\u00E9s de <head ...> sin re-codificar el texto del juego. */
+    private static byte[] injectHead(byte[] html, String snippet) {
+        byte[] ins = snippet.getBytes();
+        int at = 0;
+        for (int i = 0; i + 5 < html.length; i++) {
+            if (html[i] == '<' && (html[i + 1] | 32) == 'h' && (html[i + 2] | 32) == 'e'
+                    && (html[i + 3] | 32) == 'a' && (html[i + 4] | 32) == 'd'
+                    && (html[i + 5] == '>' || html[i + 5] == ' ' || html[i + 5] == '\n' || html[i + 5] == '\r' || html[i + 5] == '\t')) {
+                int j = i + 5;
+                while (j < html.length && html[j] != '>') j++;
+                at = Math.min(html.length, j + 1);
+                break;
+            }
+        }
+        byte[] out = new byte[html.length + ins.length];
+        System.arraycopy(html, 0, out, 0, at);
+        System.arraycopy(ins, 0, out, at, ins.length);
+        System.arraycopy(html, at, out, at + ins.length, html.length - at);
+        return out;
+    }
+
     private static byte[] readAll(InputStream in) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buf = new byte[8192]; int n;
@@ -237,6 +324,8 @@ public class WebGameActivity extends Activity {
     private final class Chrome extends WebChromeClient {
         @Override
         public boolean onConsoleMessage(ConsoleMessage m) {
+            String msg = m.message() == null ? "" : m.message();
+            if (msg.contains("Unable to preventDefault inside passive") || msg.contains("willReadFrequently")) return true;
             String src = m.sourceId() == null ? "" : m.sourceId().replace("https://" + HOST + "/", "");
             String line = m.messageLevel() + ": " + m.message() + "  (" + src + ":" + m.lineNumber() + ")";
             if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR) countError(line); else addLog(line);
@@ -273,24 +362,35 @@ public class WebGameActivity extends Activity {
             path = path.substring(1);
             Map<String, String> headers = new HashMap<>();
             headers.put("Access-Control-Allow-Origin", "*");
-            if (kind.equals("tyrano") && path.equals("data/system/Config.tjs")) {
-                try (InputStream cin = getAssets().open("www/" + path)) {
-                    String t = new String(readAll(cin), "UTF-8");
-                    String patched = t.replaceAll("(?m)^([ \\t]*;?[ \\t]*configSave[ \\t]*=[ \\t]*)\\S+", "$1webstorage");
-                    addLog(patched.equals(t) ? "Config.tjs: configSave no se modific\u00F3 (ya era webstorage o no existe)"
-                            : "Config.tjs: configSave forzado a webstorage");
-                    return new WebResourceResponse("text/plain", "UTF-8", 200, "OK", headers,
-                            new ByteArrayInputStream(patched.getBytes("UTF-8")));
-                } catch (IOException e) { /* si falla, se sirve normal */ }
+            String real = resolveAsset(path);
+            if (real == null) {
+                if (!path.equals("favicon.ico")) countError("404 no encontrado: " + path);
+                return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", headers, new ByteArrayInputStream(new byte[0]));
             }
+            if (!real.equals(path) && aliasCount.incrementAndGet() <= 40) addLog("alias: " + path + " -> " + real);
             try {
-                InputStream in = getAssets().open("www/" + path);
+                if (kind.equals("tyrano") && real.equals("data/system/Config.tjs")) {
+                    try (InputStream cin = getAssets().open("www/" + real)) {
+                        String t = new String(readAll(cin), "UTF-8");
+                        String patched = t.replaceAll("(?m)^([ \\t]*;?[ \\t]*configSave[ \\t]*=[ \\t]*)\\S+", "$1webstorage");
+                        addLog(patched.equals(t) ? "Config.tjs: configSave no se modific\u00F3" : "Config.tjs: configSave forzado a webstorage");
+                        return new WebResourceResponse("text/plain", "UTF-8", 200, "OK", headers,
+                                new ByteArrayInputStream(patched.getBytes("UTF-8")));
+                    }
+                }
+                if (real.equals(entry)) {
+                    try (InputStream hin = getAssets().open("www/" + real)) {
+                        byte[] html = injectHead(readAll(hin), HEAD_SNIPPET);
+                        return new WebResourceResponse("text/html", "UTF-8", 200, "OK", headers, new ByteArrayInputStream(html));
+                    }
+                }
+                InputStream in = getAssets().open("www/" + real);
                 if (reqCount.incrementAndGet() <= 150) addLog("GET " + path);
-                String mime = mimeOf(path);
+                String mime = mimeOf(real);
                 boolean text = mime.startsWith("text/") || mime.equals("application/javascript") || mime.equals("application/json");
                 return new WebResourceResponse(mime, text ? "UTF-8" : null, 200, "OK", headers, in);
             } catch (IOException e) {
-                if (!path.equals("favicon.ico")) countError("404 no encontrado: " + path);
+                countError("No se pudo leer " + real + ": " + e);
                 return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", headers, new ByteArrayInputStream(new byte[0]));
             }
         }

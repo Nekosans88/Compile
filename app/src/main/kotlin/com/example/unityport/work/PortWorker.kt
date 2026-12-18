@@ -55,6 +55,9 @@ class PortWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
                     progress(3, "Juego web detectado: ${webKind.label}")
                     web.build(progress)
                 } else {
+                val unsupported = web.unsupportedEngine()
+                web.release()
+                unsupported?.let { error("Este juego parece ser de $it. La app todavía no soporta ese motor.") }
                 val info = if (cfg.sourceIsZip) an.analyzeZip(uri) else an.analyze(uri)
                 info.exeName?.let { progress(3, "Ejecutable detectado: $it (no se incluye en el APK)") }
                 require(info.backend != Backend.UNKNOWN) { "No se detect\u00f3 Mono ni IL2CPP" }
