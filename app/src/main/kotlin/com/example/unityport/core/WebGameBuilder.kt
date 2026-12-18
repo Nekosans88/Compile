@@ -114,6 +114,8 @@ class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
                 ctx.assets.open("overlay/overlay.dex").use { it.copyTo(out) }
                 out.closeEntry()
                 out.putNextEntry(ZipEntry("assets/webgame_entry.txt")); out.write("index.html".toByteArray()); out.closeEntry()
+                val kindTag = when (kind) { WebKind.RPG_MV -> "rpg_mv"; WebKind.RPG_MZ -> "rpg_mz"; else -> "html5" }
+                out.putNextEntry(ZipEntry("assets/webgame_kind.txt")); out.write(kindTag.toByteArray()); out.closeEntry()
                 out.putNextEntry(ZipEntry("assets/touch_layout.json"))
                 out.write(Json.encodeToString(ListSerializer(TouchButton.serializer()), buttons).toByteArray())
                 out.closeEntry()
