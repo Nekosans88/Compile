@@ -15,7 +15,7 @@ import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 enum class WebKind(val label: String) {
-    RPG_MV("RPG Maker MV"), RPG_MZ("RPG Maker MZ"), HTML5("HTML5 / JavaScript")
+    RPG_MV("RPG Maker MV"), RPG_MZ("RPG Maker MZ"), TYRANO("TyranoScript"), HTML5("HTML5 / JavaScript")
 }
 
 /**
@@ -44,6 +44,7 @@ class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
                 folderRoot = hit
                 val js = hit.findFile("js")
                 kind = when {
+                    hit.findFile("tyrano") != null -> WebKind.TYRANO
                     js?.findFile("rmmz_core.js") != null -> WebKind.RPG_MZ
                     js?.findFile("rpg_core.js") != null -> WebKind.RPG_MV
                     else -> WebKind.HTML5
@@ -67,6 +68,7 @@ class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
         zip = z
         zipPrefix = idx.removeSuffix("index.html")
         kind = when {
+            names.any { it.startsWith("${zipPrefix}tyrano/") } -> WebKind.TYRANO
             "${zipPrefix}js/rmmz_core.js" in names -> WebKind.RPG_MZ
             "${zipPrefix}js/rpg_core.js" in names -> WebKind.RPG_MV
             else -> WebKind.HTML5
@@ -77,7 +79,7 @@ class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
     /** Archivos de NW.js / Electron y ejecutables de Windows que no sirven dentro de un WebView. */
     private fun keep(rel: String): Boolean {
         val parts = rel.split('/')
-        if (parts.size > 1 && parts[0] in setOf("locales", "swiftshader", "pnacl")) return false
+        if (parts.size > 1 && parts[0] in setOf("locales", "swiftshader", "pnacl", "node_modules")) return false
         val n = parts.last().lowercase()
         if (n.endsWith(".exe") || n.endsWith(".dll") || n.endsWith(".pak")) return false
         if (n in setOf("icudtl.dat", "natives_blob.bin", "snapshot_blob.bin", "v8_context_snapshot.bin", "credits.html")) return false
@@ -90,7 +92,7 @@ class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
                 "El módulo de ejecución web no está en esta compilación de la app (revisa el paso \"Compilar overlay\" en Actions)."
             }
             val pkg = cfg.packageName
-            val buttons = if (cfg.buttons == Presets.UNITY) Presets.RPG else cfg.buttons
+            val buttons = if (cfg.buttons == Presets.UNITY) (if (kind == WebKind.TYRANO) Presets.NOVEL else Presets.RPG) else cfg.buttons
 
             progress(8, "Creando manifiesto")
             val aaptOk = Tools.runnable(ctx, "libaapt2.so", "version") && Tools.runnable(ctx, "libzipalign.so")
@@ -114,7 +116,7 @@ class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
                 ctx.assets.open("overlay/overlay.dex").use { it.copyTo(out) }
                 out.closeEntry()
                 out.putNextEntry(ZipEntry("assets/webgame_entry.txt")); out.write("index.html".toByteArray()); out.closeEntry()
-                val kindTag = when (kind) { WebKind.RPG_MV -> "rpg_mv"; WebKind.RPG_MZ -> "rpg_mz"; else -> "html5" }
+                val kindTag = when (kind) { WebKind.RPG_MV -> "rpg_mv"; WebKind.RPG_MZ -> "rpg_mz"; WebKind.TYRANO -> "tyrano"; else -> "html5" }
                 out.putNextEntry(ZipEntry("assets/webgame_kind.txt")); out.write(kindTag.toByteArray()); out.closeEntry()
                 out.putNextEntry(ZipEntry("assets/touch_layout.json"))
                 out.write(Json.encodeToString(ListSerializer(TouchButton.serializer()), buttons).toByteArray())

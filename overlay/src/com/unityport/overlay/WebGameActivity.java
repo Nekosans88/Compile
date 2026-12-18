@@ -43,7 +43,7 @@ import java.util.Map;
  */
 public class WebGameActivity extends Activity {
     private static final String HOST = "game.local";
-    private static final int MAX_LOG = 300;
+    private static final int MAX_LOG = 800;
 
     private WebView web;
     private ControlsOverlay overlay;
@@ -111,6 +111,7 @@ public class WebGameActivity extends Activity {
         }
         web.loadUrl("https://" + HOST + "/" + entry);
         web.requestFocus();
+        if (kind.equals("tyrano")) diagnoseTyrano();
     }
 
     // ---------- registro ----------
@@ -155,6 +156,51 @@ public class WebGameActivity extends Activity {
                 })
                 .setNeutralButton("Recargar", (d, w) -> web.loadUrl("https://" + HOST + "/" + entry))
                 .setNegativeButton("Cerrar", null).show();
+    }
+
+    private static byte[] readAll(InputStream in) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192]; int n;
+        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+        return out.toByteArray();
+    }
+
+    /** TyranoScript: localiza en su c\u00F3digo el aviso de "guardado no disponible" y los usos de require(). */
+    private void diagnoseTyrano() {
+        new Thread(() -> {
+            try {
+                for (String dir : new String[]{"tyrano", "tyrano/plugins/kag"}) {
+                    String[] files = getAssets().list("www/" + dir);
+                    if (files == null) continue;
+                    for (String f : files) if (f.endsWith(".js")) scanTyrano("www/" + dir + "/" + f);
+                }
+                scanTyrano("www/data/system/Config.tjs");
+            } catch (Exception e) { addLog("diag: " + e); }
+        }).start();
+    }
+
+    private void scanTyrano(String path) {
+        try (InputStream in = getAssets().open(path)) {
+            String[] lines = new String(readAll(in), "UTF-8").split("\n");
+            boolean cfg = path.endsWith("Config.tjs");
+            boolean libs = path.endsWith("/libs.js");
+            int requireShown = 0;
+            for (int i = 0; i < lines.length; i++) {
+                String l = lines[i];
+                boolean hit;
+                if (cfg) hit = l.toLowerCase().contains("save");
+                else if (l.contains("\u30BB\u30FC\u30D6\u6A5F\u80FD")) hit = true;
+                else hit = libs && requireShown < 3 && l.contains("require(");
+                if (!hit) continue;
+                if (!cfg && !l.contains("\u30BB\u30FC\u30D6\u6A5F\u80FD")) requireShown++;
+                addLog("== " + path.replace("www/", "") + ":" + (i + 1));
+                int from = cfg ? i : Math.max(0, i - 4), to = cfg ? i : Math.min(lines.length - 1, i + 4);
+                for (int k = from; k <= to; k++) {
+                    String t = lines[k].replace("\r", "");
+                    addLog("  " + (k + 1) + ": " + (t.length() > 160 ? t.substring(0, 160) + "..." : t));
+                }
+            }
+        } catch (Exception e) { addLog("diag " + path + ": " + e); }
     }
 
     private String readAsset(String name, String fallback) {
@@ -206,6 +252,16 @@ public class WebGameActivity extends Activity {
             path = path.substring(1);
             Map<String, String> headers = new HashMap<>();
             headers.put("Access-Control-Allow-Origin", "*");
+            if (kind.equals("tyrano") && path.equals("data/system/Config.tjs")) {
+                try (InputStream cin = getAssets().open("www/" + path)) {
+                    String t = new String(readAll(cin), "UTF-8");
+                    String patched = t.replaceAll("(?m)^([ \\t]*;?[ \\t]*configSave[ \\t]*=[ \\t]*)\\S+", "$1webstorage");
+                    addLog(patched.equals(t) ? "Config.tjs: configSave no se modific\u00F3 (ya era webstorage o no existe)"
+                            : "Config.tjs: configSave forzado a webstorage");
+                    return new WebResourceResponse("text/plain", "UTF-8", 200, "OK", headers,
+                            new ByteArrayInputStream(patched.getBytes("UTF-8")));
+                } catch (IOException e) { /* si falla, se sirve normal */ }
+            }
             try {
                 InputStream in = getAssets().open("www/" + path);
                 String mime = mimeOf(path);
@@ -223,7 +279,13 @@ public class WebGameActivity extends Activity {
         }
 
         @Override
-        public void onPageFinished(WebView view, String url) { addLog("p\u00E1gina cargada: " + url); }
+        public void onPageFinished(WebView view, String url) {
+            addLog("p\u00E1gina cargada: " + url);
+            view.evaluateJavascript("(function(){var r=[];try{localStorage.setItem('__t','1');localStorage.removeItem('__t');"
+                    + "r.push('localStorage=ok')}catch(e){r.push('localStorage=FALLA '+e)}"
+                    + "r.push('require='+typeof require);r.push('process='+typeof process);r.push(location.protocol);"
+                    + "return r.join(' | ')})()", value -> addLog("entorno: " + value));
+        }
 
         @Override
         public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {

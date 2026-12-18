@@ -30,6 +30,10 @@ object Presets {
         TouchButton("\u25C0", "Left", 0.04f, 0.64f), TouchButton("\u25B6", "Right", 0.20f, 0.64f),
         TouchButton("A", "Fire1", 0.85f, 0.70f), TouchButton("B", "Jump", 0.92f, 0.55f)
     )
+    /** Novelas visuales (TyranoScript): saltar texto (Ctrl) y avanzar (Enter). */
+    val NOVEL = listOf(
+        TouchButton("Skip", "Ctrl", 0.80f, 0.55f), TouchButton("OK", "Enter", 0.88f, 0.70f)
+    )
     /** RPG Maker / HTML5: flechas, Aceptar (Enter), Cancelar/Menú (Esc) y Correr (Shift). */
     val RPG = listOf(
         TouchButton("\u25B2", "Up", 0.12f, 0.50f), TouchButton("\u25BC", "Down", 0.12f, 0.78f),
