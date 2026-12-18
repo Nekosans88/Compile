@@ -38,6 +38,27 @@ jobs:
           cp "$A" app/src/main/jniLibs/arm64-v8a/libaapt2.so
           cp "$Z" app/src/main/jniLibs/arm64-v8a/libzipalign.so
           file app/src/main/jniLibs/arm64-v8a/*.so
+      - name: aapt2 y zipalign ARM 32 bits (opcional)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/t32 app/src/main/jniLibs/armeabi-v7a
+          NAMES=$(gh release view -R lzhiyong/android-sdk-tools --json assets -q '.assets[].name')
+          echo "$NAMES"
+          A32=$(echo "$NAMES" | grep -iE 'arm' | grep -viE 'aarch64|arm64' | head -1)
+          echo "asset 32 bits: $A32"
+          test -n "$A32"
+          gh release download -R lzhiyong/android-sdk-tools -p "$A32" -D /tmp/t32
+          cd /tmp/t32
+          for f in *.zip; do [ -f "$f" ] && unzip -oq "$f"; done || true
+          for f in *.tar.*; do [ -f "$f" ] && tar xf "$f"; done || true
+          cd "$GITHUB_WORKSPACE"
+          A=$(find /tmp/t32 -type f -name aapt2 | head -1)
+          Z=$(find /tmp/t32 -type f -name zipalign | head -1)
+          test -n "$A" && test -n "$Z"
+          cp "$A" app/src/main/jniLibs/armeabi-v7a/libaapt2.so
+          cp "$Z" app/src/main/jniLibs/armeabi-v7a/libzipalign.so
       - name: Compilar overlay de controles
         run: |
           S=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager
