@@ -20,6 +20,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
@@ -28,10 +29,17 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Botones táctiles sobre el juego. Estado por defecto: assets/touch_layout.json (el diseñado en UnityPort).
- * Cambios del jugador: SharedPreferences "unityport_controls" (menú ⚙ dentro del juego).
+ * Botones t\u00E1ctiles (o joystick) sobre el juego. Estado por defecto: assets/touch_layout.json.
+ * Cambios del jugador: SharedPreferences "unityport_controls" (men\u00FA \u2699 dentro del juego).
  */
 final class ControlsOverlay extends FrameLayout {
+
+    /** Ajustes que dependen de la actividad (FPS, registro, renderizador, mandos). Puede ser null. */
+    interface Callbacks {
+        void onSettingChanged(String key);
+        String padStatus();
+        boolean rendererSupported();
+    }
 
     static final class Btn {
         String label, key; float x, y, size;
@@ -41,23 +49,29 @@ final class ControlsOverlay extends FrameLayout {
     }
 
     interface IntCb { void run(int v); }
+    private interface Act { void run(); }
 
     private final Activity act;
     private final SharedPreferences prefs;
+    private final Callbacks cb;
     private final List<Btn> btns = new ArrayList<>();
     private final TextView gear;
     private final LinearLayout bar;
-    private boolean editing, hidden;
+    private boolean editing, hidden, stickMode, padConnected;
     private float scale = 1f, alpha = 0.6f;
 
-    ControlsOverlay(Activity a) {
+    ControlsOverlay(Activity a) { this(a, null); }
+
+    ControlsOverlay(Activity a, Callbacks callbacks) {
         super(a);
         act = a;
+        cb = callbacks;
         prefs = a.getSharedPreferences("unityport_controls", 0);
         setMotionEventSplittingEnabled(true);
         scale = prefs.getFloat("scale", 1f);
         alpha = prefs.getFloat("alpha", 0.6f);
         hidden = prefs.getBoolean("hidden", false);
+        stickMode = prefs.getBoolean("stick", false);
         loadButtons();
 
         gear = new TextView(a);
@@ -137,18 +151,35 @@ final class ControlsOverlay extends FrameLayout {
     // ---------- vista ----------
     private int dp(float v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
     private static int clamp(int v, int lo, int hi) { return Math.max(lo, Math.min(hi, v)); }
+    private static boolean isDir(String k) { return k.equals("Up") || k.equals("Down") || k.equals("Left") || k.equals("Right"); }
 
     private void rebuild() {
-        for (int i = getChildCount() - 1; i >= 0; i--) if (getChildAt(i) instanceof BtnView) removeViewAt(i);
-        if (!hidden || editing) {
+        for (int i = getChildCount() - 1; i >= 0; i--) {
+            View c = getChildAt(i);
+            if (c instanceof BtnView || c instanceof StickView) removeViewAt(i);
+        }
+        boolean showTouch = editing || (!hidden && !padConnected);
+        if (showTouch) {
+            boolean useStick = stickMode && !editing && hasDirButtons();
             for (Btn b : btns) {
+                if (useStick && isDir(b.key)) continue;
                 BtnView v = new BtnView(b);
                 addView(v, new FrameLayout.LayoutParams(dp(60), dp(60), Gravity.TOP | Gravity.LEFT));
                 place(v);
             }
+            if (useStick) {
+                StickView sv = new StickView();
+                addView(sv, new FrameLayout.LayoutParams(dp(120), dp(120), Gravity.TOP | Gravity.LEFT));
+                placeStick(sv);
+            }
         }
         gear.bringToFront();
         bar.bringToFront();
+    }
+
+    private boolean hasDirButtons() {
+        for (Btn b : btns) if (isDir(b.key)) return true;
+        return false;
     }
 
     private void place(BtnView v) {
@@ -162,14 +193,42 @@ final class ControlsOverlay extends FrameLayout {
         v.setLayoutParams(lp);
     }
 
-    @Override
-    protected void onSizeChanged(int w, int h, int ow, int oh) {
-        super.onSizeChanged(w, h, ow, oh);
-        for (int i = 0; i < getChildCount(); i++) if (getChildAt(i) instanceof BtnView) place((BtnView) getChildAt(i));
+    /** El joystick ocupa el \u00E1rea que ocupar\u00EDa la cruceta (caja que encierra los 4 botones direccionales). */
+    private void placeStick(StickView v) {
+        int w = getWidth(), h = getHeight();
+        if (w == 0 || h == 0) return;
+        float l = Float.MAX_VALUE, t = Float.MAX_VALUE, r = -1, bt = -1;
+        for (Btn b : btns) {
+            if (!isDir(b.key)) continue;
+            float s = Math.max(dp(36), b.size * Math.min(w, h) * scale);
+            float x = b.x * w, y = b.y * h;
+            l = Math.min(l, x); t = Math.min(t, y); r = Math.max(r, x + s); bt = Math.max(bt, y + s);
+        }
+        int d = Math.max(dp(110), (int) Math.max(r - l, bt - t));
+        int cx = (int) ((l + r) / 2), cy = (int) ((t + bt) / 2);
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) v.getLayoutParams();
+        lp.width = d; lp.height = d;
+        lp.leftMargin = clamp(cx - d / 2, 0, Math.max(0, w - d));
+        lp.topMargin = clamp(cy - d / 2, 0, Math.max(0, h - d));
+        v.setLayoutParams(lp);
     }
 
     @Override
-    public boolean onTouchEvent(MotionEvent e) { return editing; } // en edición no se filtran toques al juego
+    protected void onSizeChanged(int w, int h, int ow, int oh) {
+        super.onSizeChanged(w, h, ow, oh);
+        relayout();
+    }
+
+    private void relayout() {
+        for (int i = 0; i < getChildCount(); i++) {
+            View c = getChildAt(i);
+            if (c instanceof BtnView) place((BtnView) c);
+            else if (c instanceof StickView) placeStick((StickView) c);
+        }
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent e) { return editing; } // en edici\u00F3n no se filtran toques al juego
 
     private void setEditing(boolean on) {
         editing = on;
@@ -179,8 +238,12 @@ final class ControlsOverlay extends FrameLayout {
         rebuild();
     }
 
-    private void inject(String key, boolean down) {
-        int code = KeyMap.code(key);
+    /** Un mando conectado oculta los controles t\u00E1ctiles (si el jugador lo permite). */
+    void setPadConnected(boolean connected) {
+        if (padConnected != connected) { padConnected = connected; rebuild(); }
+    }
+
+    void injectCode(int code, boolean down) {
         if (code == KeyEvent.KEYCODE_UNKNOWN) return;
         long now = SystemClock.uptimeMillis();
         KeyEvent ev = new KeyEvent(now, now, down ? KeyEvent.ACTION_DOWN : KeyEvent.ACTION_UP, code, 0, 0,
@@ -188,13 +251,15 @@ final class ControlsOverlay extends FrameLayout {
         act.dispatchKeyEvent(ev);
     }
 
-    /** Pulsación breve (la usa el botón Atrás del visor web). */
+    private void inject(String key, boolean down) { injectCode(KeyMap.code(key), down); }
+
+    /** Pulsaci\u00F3n breve (la usa el bot\u00F3n Atr\u00E1s del visor web). */
     void tap(final String key) {
         inject(key, true);
         postDelayed(new Runnable() { @Override public void run() { inject(key, false); } }, 90);
     }
 
-    // ---------- botón ----------
+    // ---------- bot\u00F3n ----------
     private final class BtnView extends View {
         final Btn b;
         boolean pressed, moved;
@@ -261,39 +326,165 @@ final class ControlsOverlay extends FrameLayout {
         }
     }
 
-    // ---------- menús ----------
-    private void showMenu() {
-        String[] items = {
-            "Editar posiciones", "Tama\u00F1o de botones", "Transparencia", "A\u00F1adir bot\u00F3n",
-            "Restablecer valores por defecto", hidden ? "Mostrar controles" : "Ocultar controles"
-        };
-        new AlertDialog.Builder(act).setTitle("Controles").setItems(items, (d, i) -> {
-            switch (i) {
-                case 0: setEditing(true); break;
-                case 1: slider("Tama\u00F1o", 50, 200, (int) (scale * 100), v -> { scale = v / 100f; relayout(); }); break;
-                case 2: slider("Transparencia", 10, 100, (int) (alpha * 100), v -> { alpha = v / 100f; applyAlpha(); }); break;
-                case 3: addButton(); break;
-                case 4: prefs.edit().clear().apply(); scale = 1f; alpha = 0.6f; hidden = false; loadButtons(); rebuild(); break;
-                case 5: hidden = !hidden; save(); rebuild(); break;
+    // ---------- joystick ----------
+    /** Joystick anal\u00F3gico que env\u00EDa las flechas del teclado (8 direcciones). */
+    private final class StickView extends View {
+        private int pointerId = -1;
+        private float kx, ky;
+        private boolean up, down, left, right;
+        private final Paint basePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint knobPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        StickView() {
+            super(act);
+            basePaint.setColor(Color.WHITE); basePaint.setAlpha(45);
+            ringPaint.setColor(Color.WHITE); ringPaint.setStyle(Paint.Style.STROKE); ringPaint.setStrokeWidth(dp(2));
+            knobPaint.setColor(Color.WHITE);
+            setAlpha(alpha);
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float r = getWidth() / 2f;
+            c.drawCircle(r, r, r - dp(2), basePaint);
+            c.drawCircle(r, r, r - dp(2), ringPaint);
+            knobPaint.setAlpha(pointerId >= 0 ? 220 : 140);
+            c.drawCircle(r + kx, r + ky, r * 0.38f, knobPaint);
+        }
+
+        private void update(float x, float y) {
+            float r = getWidth() / 2f;
+            float dx = x - r, dy = y - r;
+            float dist = (float) Math.hypot(dx, dy), max = r * 0.55f;
+            if (dist > max && dist > 0) { dx = dx / dist * max; dy = dy / dist * max; }
+            kx = dx; ky = dy;
+            float dz = r * 0.22f;
+            apply(dx < -dz, dx > dz, dy < -dz, dy > dz);
+            invalidate();
+        }
+
+        private void apply(boolean l, boolean r, boolean u, boolean d) {
+            if (l != left) { left = l; injectCode(KeyEvent.KEYCODE_DPAD_LEFT, l); }
+            if (r != right) { right = r; injectCode(KeyEvent.KEYCODE_DPAD_RIGHT, r); }
+            if (u != up) { up = u; injectCode(KeyEvent.KEYCODE_DPAD_UP, u); }
+            if (d != down) { down = d; injectCode(KeyEvent.KEYCODE_DPAD_DOWN, d); }
+        }
+
+        private void release() {
+            pointerId = -1; kx = 0; ky = 0;
+            apply(false, false, false, false);
+            invalidate();
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    if (pointerId == -1) {
+                        int idx = e.getActionIndex();
+                        pointerId = e.getPointerId(idx);
+                        update(e.getX(idx), e.getY(idx));
+                    }
+                    return true;
+                case MotionEvent.ACTION_MOVE: {
+                    int idx = e.findPointerIndex(pointerId);
+                    if (idx >= 0) update(e.getX(idx), e.getY(idx));
+                    return true;
+                }
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_POINTER_UP: {
+                    if (e.getPointerId(e.getActionIndex()) == pointerId) release();
+                    return true;
+                }
+                case MotionEvent.ACTION_CANCEL:
+                    release();
+                    return true;
                 default:
+                    return true;
             }
-        }).setNegativeButton("Cerrar", null).show();
+        }
     }
 
-    private void relayout() {
-        for (int i = 0; i < getChildCount(); i++) if (getChildAt(i) instanceof BtnView) place((BtnView) getChildAt(i));
+    // ---------- men\u00FAs ----------
+    private boolean flag(String key, boolean def) { return prefs.getBoolean(key, def); }
+    private static String onOff(boolean v) { return v ? "activado" : "desactivado"; }
+
+    private void toggle(String key, boolean def) {
+        prefs.edit().putBoolean(key, !prefs.getBoolean(key, def)).apply();
+        if (cb != null) cb.onSettingChanged(key);
+    }
+
+    private void showMenu() {
+        final List<String> labels = new ArrayList<>();
+        final List<Act> acts = new ArrayList<>();
+
+        labels.add("Editar posiciones");
+        acts.add(() -> setEditing(true));
+        labels.add("Tama\u00F1o de botones");
+        acts.add(() -> slider("Tama\u00F1o", 50, 200, (int) (scale * 100), v -> { scale = v / 100f; relayout(); }));
+        labels.add("Transparencia");
+        acts.add(() -> slider("Transparencia", 10, 100, (int) (alpha * 100), v -> { alpha = v / 100f; applyAlpha(); }));
+        labels.add("A\u00F1adir bot\u00F3n");
+        acts.add(this::addButton);
+        labels.add("Direccional: " + (stickMode ? "JOYSTICK (tocar para cambiar a cruceta)" : "CRUCETA (tocar para cambiar a joystick)"));
+        acts.add(() -> {
+            stickMode = !stickMode;
+            prefs.edit().putBoolean("stick", stickMode).apply();
+            rebuild();
+        });
+
+        if (cb != null) {
+            labels.add("Contador de FPS: " + onOff(flag("fps", false)));
+            acts.add(() -> toggle("fps", false));
+            labels.add("Bot\u00F3n de registro (Log): " + onOff(flag("log", true)));
+            acts.add(() -> toggle("log", true));
+            labels.add("Limitar a 60 Hz (ahorra bater\u00EDa): " + onOff(flag("hz60", true)));
+            acts.add(() -> toggle("hz60", true));
+            if (cb.rendererSupported()) {
+                final String r = prefs.getString("renderer", "auto");
+                labels.add("Renderizador (RPG Maker): " + r + " \u2192 cambiar (recarga el juego)");
+                acts.add(() -> {
+                    String next = r.equals("auto") ? "webgl" : r.equals("webgl") ? "canvas" : "auto";
+                    prefs.edit().putString("renderer", next).apply();
+                    cb.onSettingChanged("renderer");
+                });
+            }
+            labels.add("Ocultar controles t\u00E1ctiles con mando: " + (flag("autohide", true) ? "s\u00ED" : "no"));
+            acts.add(() -> toggle("autohide", true));
+            labels.add("Mandos: " + cb.padStatus());
+            acts.add(() -> Toast.makeText(act, "Mandos: " + cb.padStatus(), Toast.LENGTH_LONG).show());
+        }
+
+        labels.add("Restablecer valores por defecto");
+        acts.add(() -> {
+            prefs.edit().clear().apply();
+            scale = 1f; alpha = 0.6f; hidden = false; stickMode = false;
+            loadButtons(); rebuild();
+            if (cb != null) cb.onSettingChanged("reset");
+        });
+        labels.add(hidden ? "Mostrar controles" : "Ocultar controles");
+        acts.add(() -> { hidden = !hidden; save(); rebuild(); });
+
+        new AlertDialog.Builder(act).setTitle("Controles y opciones")
+                .setItems(labels.toArray(new String[0]), (d, i) -> acts.get(i).run())
+                .setNegativeButton("Cerrar", null).show();
     }
 
     private void applyAlpha() {
-        for (int i = 0; i < getChildCount(); i++) if (getChildAt(i) instanceof BtnView) getChildAt(i).setAlpha(alpha);
+        for (int i = 0; i < getChildCount(); i++) {
+            View c = getChildAt(i);
+            if (c instanceof BtnView || c instanceof StickView) c.setAlpha(alpha);
+        }
     }
 
-    private void slider(String title, int min, int max, int cur, IntCb cb) {
+    private void slider(String title, int min, int max, int cur, IntCb callback) {
         SeekBar sb = new SeekBar(act);
         sb.setMax(max - min);
         sb.setProgress(Math.max(0, cur - min));
         sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar s, int p, boolean user) { cb.run(p + min); }
+            @Override public void onProgressChanged(SeekBar s, int p, boolean user) { callback.run(p + min); }
             @Override public void onStartTrackingTouch(SeekBar s) { }
             @Override public void onStopTrackingTouch(SeekBar s) { }
         });

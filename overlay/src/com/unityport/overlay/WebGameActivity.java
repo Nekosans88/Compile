@@ -5,16 +5,25 @@ import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.hardware.input.InputManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.InputDevice;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.ConsoleMessage;
+import android.webkit.JavascriptInterface;
 import android.webkit.JsResult;
 import android.webkit.MimeTypeMap;
 import android.webkit.RenderProcessGoneDetail;
@@ -28,19 +37,21 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Ejecuta un juego HTML5 / RPG Maker MV-MZ empaquetado en assets/www (sin NW.js), con controles editables
- * y un registro visible de errores (botón "Log" arriba a la izquierda).
+ * Ejecuta un juego HTML5 / RPG Maker MV-MZ / TyranoScript empaquetado en assets/www (sin NW.js).
+ * Incluye controles editables (cruceta o joystick), mandos inal\u00E1mbricos, contador de FPS y registro de errores.
  */
 public class WebGameActivity extends Activity {
     private static final String HOST = "game.local";
@@ -48,15 +59,23 @@ public class WebGameActivity extends Activity {
 
     private WebView web;
     private ControlsOverlay overlay;
-    private TextView badge;
+    private TextView badge, fpsView;
+    private SharedPreferences prefs;
     private String entry = "index.html";
     private String kind = "html5";
-    private final ArrayList<String> log = new ArrayList<>();
+    private String currentRenderer = "auto";
+    private final ArrayDeque<String> log = new ArrayDeque<>();
     private int errors = 0;
+    private volatile boolean fpsEnabled = false;
+    private volatile boolean logEnabled = true;
     private final AtomicInteger reqCount = new AtomicInteger();
     private final AtomicInteger aliasCount = new AtomicInteger();
     private final HashMap<String, String[]> dirCache = new HashMap<>();
+    private final ArrayList<String> padNames = new ArrayList<>();
+    private boolean padLeft, padRight, padUp, padDown;
+    private InputManager inputManager;
 
+    // ---------- ciclo de vida ----------
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -66,14 +85,15 @@ public class WebGameActivity extends Activity {
             getWindow().getAttributes().layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         }
+        prefs = getSharedPreferences("unityport_controls", 0);
         entry = readAsset("webgame_entry.txt", "index.html").trim();
         kind = readAsset("webgame_kind.txt", "html5").trim();
+        currentRenderer = prefs.getString("renderer", "auto");
         boolean rpg = kind.startsWith("rpg");
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(rpg ? Color.BLACK : Color.WHITE);
         web = new WebView(this);
-        // RPG Maker pinta su propio fondo negro; una página HTML genérica debe verse con fondo claro.
         web.setBackgroundColor(rpg ? Color.BLACK : Color.WHITE);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -82,11 +102,16 @@ public class WebGameActivity extends Activity {
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
+        s.setCacheMode(WebSettings.LOAD_DEFAULT);
         WebView.setWebContentsDebuggingEnabled(true);
+        web.clearCache(true); // evita servir archivos viejos si se vuelve a crear el APK
+        web.addJavascriptInterface(new Bridge(), "UnityPortBridge");
         web.setWebViewClient(new AssetClient());
         web.setWebChromeClient(new Chrome());
+        web.setLayerType(View.LAYER_TYPE_HARDWARE, null); // composici\u00F3n por GPU
+        if (Build.VERSION.SDK_INT >= 26) web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true);
         root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        overlay = new ControlsOverlay(this);
+        overlay = new ControlsOverlay(this, callbacks);
         root.addView(overlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         badge = new TextView(this);
@@ -99,10 +124,26 @@ public class WebGameActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START);
         blp.setMargins(dp(8), dp(8), 0, 0);
         root.addView(badge, blp);
-        updateBadge();
+
+        fpsView = new TextView(this);
+        fpsView.setTextColor(0xFF7CFC7C);
+        fpsView.setTextSize(12);
+        fpsView.setBackgroundColor(0x99000000);
+        fpsView.setPadding(dp(10), dp(6), dp(10), dp(6));
+        fpsView.setText("-- FPS");
+        FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        flp.setMargins(0, dp(8), 0, 0);
+        root.addView(fpsView, flp);
 
         setContentView(root);
         hideSystemUi();
+        updateBadge();
+        applySettings(false);
+
+        inputManager = (InputManager) getSystemService(Context.INPUT_SERVICE);
+        inputManager.registerInputDeviceListener(padListener, new Handler(Looper.getMainLooper()));
+        checkPads(true);
 
         addLog("tipo=" + kind + " entrada=" + entry + " Android " + Build.VERSION.RELEASE);
         try {
@@ -113,8 +154,133 @@ public class WebGameActivity extends Activity {
         } catch (IOException e) {
             countError("No existe assets/www/" + entry + " dentro del APK (el empaquetado no copi\u00F3 el juego)");
         }
-        web.loadUrl("https://" + HOST + "/" + entry);
+        web.loadUrl(startUrl());
         web.requestFocus();
+    }
+
+    private String startUrl() {
+        String q = "";
+        if (kind.startsWith("rpg")) {
+            if ("webgl".equals(currentRenderer)) q = "?webgl";
+            else if ("canvas".equals(currentRenderer)) q = "?canvas";
+        }
+        return "https://" + HOST + "/" + entry + q;
+    }
+
+    // ---------- ajustes ----------
+    private final ControlsOverlay.Callbacks callbacks = new ControlsOverlay.Callbacks() {
+        @Override public void onSettingChanged(final String key) {
+            runOnUiThread(() -> {
+                applySettings(true);
+                if (key.equals("autohide") || key.equals("reset")) checkPads(false);
+            });
+        }
+        @Override public String padStatus() {
+            return padNames.isEmpty() ? "ninguno conectado" : TextUtils.join(", ", padNames);
+        }
+        @Override public boolean rendererSupported() { return kind.startsWith("rpg"); }
+    };
+
+    private void applySettings(boolean allowReload) {
+        fpsEnabled = prefs.getBoolean("fps", false);
+        logEnabled = prefs.getBoolean("log", true);
+        fpsView.setVisibility(fpsEnabled ? View.VISIBLE : View.GONE);
+        badge.setVisibility(logEnabled ? View.VISIBLE : View.GONE);
+        WindowManager.LayoutParams lp = getWindow().getAttributes();
+        lp.preferredRefreshRate = prefs.getBoolean("hz60", true) ? 60f : 0f;
+        getWindow().setAttributes(lp);
+        String r = prefs.getString("renderer", "auto");
+        if (allowReload && !r.equals(currentRenderer)) {
+            currentRenderer = r;
+            web.loadUrl(startUrl());
+        }
+    }
+
+    /** Puente con JavaScript: recibe los FPS reales del bucle del juego (requestAnimationFrame). */
+    private final class Bridge {
+        @JavascriptInterface public boolean fpsOn() { return fpsEnabled; }
+        @JavascriptInterface public void fps(final int n) {
+            runOnUiThread(() -> {
+                fpsView.setText(n + " FPS");
+                fpsView.setTextColor(n >= 55 ? 0xFF7CFC7C : n >= 30 ? 0xFFFFD54F : 0xFFFF6E6E);
+            });
+        }
+    }
+
+    // ---------- mandos inal\u00E1mbricos ----------
+    private final InputManager.InputDeviceListener padListener = new InputManager.InputDeviceListener() {
+        @Override public void onInputDeviceAdded(int id) { checkPads(true); }
+        @Override public void onInputDeviceRemoved(int id) { checkPads(true); }
+        @Override public void onInputDeviceChanged(int id) { }
+    };
+
+    private void checkPads(boolean announce) {
+        ArrayList<String> names = new ArrayList<>();
+        for (int id : InputDevice.getDeviceIds()) {
+            InputDevice d = InputDevice.getDevice(id);
+            if (d == null || d.isVirtual()) continue;
+            int src = d.getSources();
+            boolean pad = (src & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
+                    || (src & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK;
+            if (pad) names.add(d.getName());
+        }
+        boolean was = !padNames.isEmpty();
+        padNames.clear();
+        padNames.addAll(names);
+        boolean now = !padNames.isEmpty();
+        overlay.setPadConnected(now && prefs.getBoolean("autohide", true));
+        if (announce && was != now) {
+            Toast.makeText(this, now ? "Mando detectado: " + TextUtils.join(", ", padNames) : "Mando desconectado",
+                    Toast.LENGTH_LONG).show();
+            addLog(now ? "mando: " + TextUtils.join(", ", padNames) : "mando desconectado");
+        }
+    }
+
+    private static int padMap(int code) {
+        switch (code) {
+            case KeyEvent.KEYCODE_BUTTON_A: case KeyEvent.KEYCODE_DPAD_CENTER: return KeyEvent.KEYCODE_ENTER;
+            case KeyEvent.KEYCODE_BUTTON_B: case KeyEvent.KEYCODE_BUTTON_START: return KeyEvent.KEYCODE_ESCAPE;
+            case KeyEvent.KEYCODE_BUTTON_X: return KeyEvent.KEYCODE_SHIFT_LEFT;
+            case KeyEvent.KEYCODE_BUTTON_Y: return KeyEvent.KEYCODE_CTRL_LEFT;
+            case KeyEvent.KEYCODE_BUTTON_L1: return KeyEvent.KEYCODE_PAGE_UP;
+            case KeyEvent.KEYCODE_BUTTON_R1: return KeyEvent.KEYCODE_PAGE_DOWN;
+            case KeyEvent.KEYCODE_BUTTON_SELECT: return KeyEvent.KEYCODE_TAB;
+            case KeyEvent.KEYCODE_DPAD_UP: case KeyEvent.KEYCODE_DPAD_DOWN:
+            case KeyEvent.KEYCODE_DPAD_LEFT: case KeyEvent.KEYCODE_DPAD_RIGHT: return code;
+            default: return KeyEvent.KEYCODE_UNKNOWN;
+        }
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        int src = e.getSource();
+        boolean fromPad = (src & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
+                || (src & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK;
+        if (fromPad && overlay != null) {
+            int m = padMap(e.getKeyCode());
+            if (m != KeyEvent.KEYCODE_UNKNOWN) {
+                if (e.getRepeatCount() == 0) overlay.injectCode(m, e.getAction() == KeyEvent.ACTION_DOWN);
+                return true;
+            }
+        }
+        return super.dispatchKeyEvent(e);
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent ev) {
+        if ((ev.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+                && ev.getActionMasked() == MotionEvent.ACTION_MOVE && overlay != null) {
+            float x = ev.getAxisValue(MotionEvent.AXIS_X), y = ev.getAxisValue(MotionEvent.AXIS_Y);
+            float hx = ev.getAxisValue(MotionEvent.AXIS_HAT_X), hy = ev.getAxisValue(MotionEvent.AXIS_HAT_Y);
+            float ax = Math.abs(hx) > 0.5f ? hx : x, ay = Math.abs(hy) > 0.5f ? hy : y;
+            boolean l = ax < -0.5f, r = ax > 0.5f, u = ay < -0.5f, d = ay > 0.5f;
+            if (l != padLeft) { padLeft = l; overlay.injectCode(KeyEvent.KEYCODE_DPAD_LEFT, l); }
+            if (r != padRight) { padRight = r; overlay.injectCode(KeyEvent.KEYCODE_DPAD_RIGHT, r); }
+            if (u != padUp) { padUp = u; overlay.injectCode(KeyEvent.KEYCODE_DPAD_UP, u); }
+            if (d != padDown) { padDown = d; overlay.injectCode(KeyEvent.KEYCODE_DPAD_DOWN, d); }
+            return true;
+        }
+        return super.dispatchGenericMotionEvent(ev);
     }
 
     // ---------- registro ----------
@@ -122,7 +288,7 @@ public class WebGameActivity extends Activity {
 
     private void addLog(final String line) {
         runOnUiThread(() -> {
-            if (log.size() >= MAX_LOG) log.remove(0);
+            if (log.size() >= MAX_LOG) log.removeFirst();
             log.add(line);
         });
     }
@@ -130,7 +296,7 @@ public class WebGameActivity extends Activity {
     private void countError(final String line) {
         runOnUiThread(() -> {
             errors++;
-            if (log.size() >= MAX_LOG) log.remove(0);
+            if (log.size() >= MAX_LOG) log.removeFirst();
             log.add("ERROR: " + line);
             updateBadge();
         });
@@ -157,28 +323,8 @@ public class WebGameActivity extends Activity {
                     ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
                     cm.setPrimaryClip(ClipData.newPlainText("registro", text));
                 })
-                .setNeutralButton("Recargar", (d, w) -> web.loadUrl("https://" + HOST + "/" + entry))
+                .setNeutralButton("Recargar", (d, w) -> web.loadUrl(startUrl()))
                 .setNegativeButton("Cerrar", null).show();
-    }
-
-    /** Foto del estado de la p\u00E1gina y del motor TyranoScript, para saber por qu\u00E9 se ve negro. */
-    private static final String SNAPSHOT_JS =
-        "(function(){var o=[];try{"
-        + "o.push('ventana='+innerWidth+'x'+innerHeight+' dpr='+devicePixelRatio);"
-        + "o.push('body hijos='+document.body.children.length+' canvas='+document.getElementsByTagName('canvas').length+' img='+document.images.length);"
-        + "var tb=document.getElementById('tyrano_base');"
-        + "if(tb){var r=tb.getBoundingClientRect();var cs=getComputedStyle(tb);"
-        + "o.push('tyrano_base '+Math.round(r.width)+'x'+Math.round(r.height)+' en '+Math.round(r.left)+','+Math.round(r.top)"
-        + "+' display='+cs.display+' visibility='+cs.visibility+' opacity='+cs.opacity+' hijos='+tb.children.length)}"
-        + "else{o.push('SIN #tyrano_base')}"
-        + "if(window.TYRANO&&TYRANO.kag){var s=TYRANO.kag.stat;"
-        + "o.push('kag escenario='+s.current_scenario+' stop='+s.is_stop+' wait='+s.is_wait+' strong_stop='+s.is_strong_stop+' load_scenario='+s.is_load_scenario)}"
-        + "else{o.push('TYRANO='+typeof window.TYRANO)}"
-        + "o.push('texto='+(document.body.innerText||'').replace(/\\s+/g,' ').substring(0,100))"
-        + "}catch(e){o.push('snapshot err '+e)}return o.join(' | ')})()";
-
-    private void snapshot(final int ms) {
-        web.postDelayed(() -> web.evaluateJavascript(SNAPSHOT_JS, v -> addLog("estado +" + (ms / 1000) + "s: " + v)), ms);
     }
 
     // ---------- resoluci\u00F3n de archivos ----------
@@ -220,10 +366,7 @@ public class WebGameActivity extends Activity {
         return null;
     }
 
-    /**
-     * RPG Maker pide .m4a en m\u00F3viles, pero los juegos de PC suelen traer solo .ogg.
-     * Si falta el m4a se sirve el ogg (WebAudio lo decodifica igual).
-     */
+    /** RPG Maker pide .m4a en m\u00F3viles; si el juego solo trae .ogg se sirve el .ogg. */
     private String resolveAsset(String path) {
         String r = matchCase(path);
         if (r != null) return r;
@@ -243,7 +386,10 @@ public class WebGameActivity extends Activity {
         + "if(t==='touchstart'||t==='touchmove'||t==='touchend'||t==='wheel'||t==='mousewheel'){"
         + "if(o===undefined||o===null||typeof o==='boolean'){o={capture:!!o,passive:false}}"
         + "else if(typeof o==='object'){o=Object.assign({},o,{passive:false})}}"
-        + "return a.call(this,t,f,o)}})();</script>";
+        + "return a.call(this,t,f,o)}})();"
+        + "(function(){var n=0,t=performance.now();function f(now){n++;if(now-t>=1000){"
+        + "try{if(UnityPortBridge.fpsOn())UnityPortBridge.fps(Math.round(n*1000/(now-t)))}catch(e){}"
+        + "n=0;t=now}requestAnimationFrame(f)}requestAnimationFrame(f)})();</script>";
 
     /** Inserta el fragmento justo despu\u00E9s de <head ...> sin re-codificar el texto del juego. */
     private static byte[] injectHead(byte[] html, String snippet) {
@@ -273,50 +419,9 @@ public class WebGameActivity extends Activity {
         return out.toByteArray();
     }
 
-    /** TyranoScript: localiza en su c\u00F3digo el aviso de "guardado no disponible" y los usos de require(). */
-    private void diagnoseTyrano() {
-        new Thread(() -> {
-            try {
-                for (String dir : new String[]{"tyrano", "tyrano/plugins/kag"}) {
-                    String[] files = getAssets().list("www/" + dir);
-                    if (files == null) continue;
-                    for (String f : files) if (f.endsWith(".js")) scanTyrano("www/" + dir + "/" + f);
-                }
-                scanTyrano("www/data/system/Config.tjs");
-            } catch (Exception e) { addLog("diag: " + e); }
-        }).start();
-    }
-
-    private void scanTyrano(String path) {
-        try (InputStream in = getAssets().open(path)) {
-            String[] lines = new String(readAll(in), "UTF-8").split("\n");
-            boolean cfg = path.endsWith("Config.tjs");
-            boolean libs = path.endsWith("/libs.js");
-            int requireShown = 0;
-            for (int i = 0; i < lines.length; i++) {
-                String l = lines[i];
-                boolean hit;
-                if (cfg) hit = l.toLowerCase().contains("save");
-                else if (l.contains("\u30BB\u30FC\u30D6\u6A5F\u80FD")) hit = true;
-                else hit = libs && requireShown < 3 && l.contains("require(");
-                if (!hit) continue;
-                if (!cfg && !l.contains("\u30BB\u30FC\u30D6\u6A5F\u80FD")) requireShown++;
-                addLog("== " + path.replace("www/", "") + ":" + (i + 1));
-                int from = cfg ? i : Math.max(0, i - 4), to = cfg ? i : Math.min(lines.length - 1, i + 4);
-                for (int k = from; k <= to; k++) {
-                    String t = lines[k].replace("\r", "");
-                    addLog("  " + (k + 1) + ": " + (t.length() > 160 ? t.substring(0, 160) + "..." : t));
-                }
-            }
-        } catch (Exception e) { addLog("diag " + path + ": " + e); }
-    }
-
     private String readAsset(String name, String fallback) {
         try (InputStream in = getAssets().open(name)) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buf = new byte[1024]; int n;
-            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            return out.toString("UTF-8");
+            return new String(readAll(in), "UTF-8");
         } catch (Exception e) { return fallback; }
     }
 
@@ -324,11 +429,13 @@ public class WebGameActivity extends Activity {
     private final class Chrome extends WebChromeClient {
         @Override
         public boolean onConsoleMessage(ConsoleMessage m) {
+            boolean isError = m.messageLevel() == ConsoleMessage.MessageLevel.ERROR;
+            if (!logEnabled && !isError) return true;
             String msg = m.message() == null ? "" : m.message();
             if (msg.contains("Unable to preventDefault inside passive") || msg.contains("willReadFrequently")) return true;
             String src = m.sourceId() == null ? "" : m.sourceId().replace("https://" + HOST + "/", "");
-            String line = m.messageLevel() + ": " + m.message() + "  (" + src + ":" + m.lineNumber() + ")";
-            if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR) countError(line); else addLog(line);
+            String line = m.messageLevel() + ": " + msg + "  (" + src + ":" + m.lineNumber() + ")";
+            if (isError) countError(line); else addLog(line);
             return true;
         }
 
@@ -388,6 +495,7 @@ public class WebGameActivity extends Activity {
                 if (reqCount.incrementAndGet() <= 150) addLog("GET " + path);
                 String mime = mimeOf(real);
                 boolean text = mime.startsWith("text/") || mime.equals("application/javascript") || mime.equals("application/json");
+                headers.put("Cache-Control", "max-age=86400"); // el visor reutiliza im\u00E1genes y audio ya cargados
                 return new WebResourceResponse(mime, text ? "UTF-8" : null, 200, "OK", headers, in);
             } catch (IOException e) {
                 countError("No se pudo leer " + real + ": " + e);
@@ -403,11 +511,6 @@ public class WebGameActivity extends Activity {
         @Override
         public void onPageFinished(WebView view, String url) {
             addLog("p\u00E1gina cargada: " + url);
-            view.evaluateJavascript("(function(){var r=[];try{localStorage.setItem('__t','1');localStorage.removeItem('__t');"
-                    + "r.push('localStorage=ok')}catch(e){r.push('localStorage=FALLA '+e)}"
-                    + "r.push('require='+typeof require);r.push('process='+typeof process);r.push(location.protocol);"
-                    + "return r.join(' | ')})()", value -> addLog("entorno: " + value));
-            snapshot(3000); snapshot(8000); snapshot(15000);
         }
 
         @Override
@@ -464,5 +567,10 @@ public class WebGameActivity extends Activity {
     @Override public void onBackPressed() { overlay.tap("Esc"); }
     @Override protected void onPause() { super.onPause(); web.onPause(); }
     @Override protected void onResume() { super.onResume(); web.onResume(); hideSystemUi(); }
-    @Override protected void onDestroy() { super.onDestroy(); web.destroy(); }
+
+    @Override protected void onDestroy() {
+        super.onDestroy();
+        if (inputManager != null) inputManager.unregisterInputDeviceListener(padListener);
+        web.destroy();
+    }
 }

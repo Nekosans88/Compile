@@ -146,6 +146,39 @@ class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
         return null
     }
 
+    private val storeExt = setOf("png", "jpg", "jpeg", "gif", "webp", "ogg", "m4a", "mp3", "wav", "webm", "mp4",
+        "rpgmvp", "rpgmvo", "rpgmvm", "png_", "ogg_", "m4a_", "woff", "woff2")
+
+    /** Los medios ya vienen comprimidos: se guardan sin comprimir para que el teléfono los lea más rápido. */
+    private fun writeEntry(out: ZipOutputStream, path: String, rel: String, open: () -> InputStream) {
+        val ext = rel.substringAfterLast('.', "").lowercase()
+        if (ext !in storeExt) {
+            out.putNextEntry(ZipEntry(path)); open().use { it.copyTo(out) }; out.closeEntry()
+            return
+        }
+        val buf = java.io.ByteArrayOutputStream()
+        val tmp = ByteArray(65536)
+        var big = false
+        open().use { ins ->
+            while (true) {
+                val n = ins.read(tmp)
+                if (n < 0) break
+                buf.write(tmp, 0, n)
+                if (buf.size() > 16_000_000) { // archivo muy grande: se comprime normal para no gastar memoria
+                    out.putNextEntry(ZipEntry(path)); buf.writeTo(out); ins.copyTo(out); out.closeEntry()
+                    big = true
+                    break
+                }
+            }
+        }
+        if (big) return
+        val bytes = buf.toByteArray()
+        val e = ZipEntry(path)
+        e.method = ZipEntry.STORED; e.size = bytes.size.toLong(); e.compressedSize = e.size
+        e.crc = java.util.zip.CRC32().also { it.update(bytes) }.value
+        out.putNextEntry(e); out.write(bytes); out.closeEntry()
+    }
+
     /** Archivos de NW.js / Electron y ejecutables de Windows que no sirven dentro de un WebView. */
     private fun keep(rel: String): Boolean {
         val parts = rel.split('/')
@@ -198,7 +231,7 @@ class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
                     if (!keep(rel)) return
                     val path = "assets/www/$rel"
                     if (!seen.add(path)) return
-                    out.putNextEntry(ZipEntry(path)); open().use { it.copyTo(out) }; out.closeEntry()
+                    writeEntry(out, path, rel, open)
                     count++
                     val now = System.currentTimeMillis()
                     if (now - lastUi > 500) {
