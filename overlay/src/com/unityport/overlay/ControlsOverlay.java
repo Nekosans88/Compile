@@ -39,6 +39,9 @@ final class ControlsOverlay extends FrameLayout {
         void onSettingChanged(String key);
         String padStatus();
         boolean rendererSupported();
+        /** Unity no expone sus FPS reales ni tiene bot\u00F3n de registro: esas actividades devuelven false. */
+        default boolean fpsSupported() { return true; }
+        default boolean logSupported() { return true; }
     }
 
     static final class Btn {
@@ -436,10 +439,14 @@ final class ControlsOverlay extends FrameLayout {
         });
 
         if (cb != null) {
-            labels.add("Contador de FPS: " + onOff(flag("fps", false)));
+            if (cb.fpsSupported()) {
+                labels.add("Contador de FPS: " + onOff(flag("fps", false)));
             acts.add(() -> toggle("fps", false));
-            labels.add("Bot\u00F3n de registro (Log): " + onOff(flag("log", true)));
+            }
+            if (cb.logSupported()) {
+                labels.add("Bot\u00F3n de registro (Log): " + onOff(flag("log", true)));
             acts.add(() -> toggle("log", true));
+            }
             labels.add("Limitar a 60 Hz (ahorra bater\u00EDa): " + onOff(flag("hz60", true)));
             acts.add(() -> toggle("hz60", true));
             if (cb.rendererSupported()) {

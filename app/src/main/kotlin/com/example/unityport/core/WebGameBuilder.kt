@@ -49,7 +49,9 @@ class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
         fun has(pred: (String) -> Boolean) = sample.any(pred)
         return when {
             has { it.endsWith("rpg_rt.exe") || it.endsWith("rpg_rt.ldb") || it.endsWith(".lmu") } -> "RPG Maker 2000/2003 (necesita el motor EasyRPG)"
-            has { it.endsWith(".rgss3a") || it.endsWith(".rgss2a") || it.endsWith(".rgssad") || it.endsWith(".rvdata2") || it.endsWith(".rxdata") || it.endsWith(".rvdata") } -> "RPG Maker XP/VX/VX Ace (necesita un motor Ruby como mkxp)"
+            has { it.endsWith(".rgss3a") || it.endsWith(".rvdata2") } -> "RPG Maker VX Ace (necesita el motor mkxp-z)"
+            has { it.endsWith(".rgss2a") || it.endsWith(".rvdata") } -> "RPG Maker VX (necesita el motor mkxp-z)"
+            has { it.endsWith(".rgssad") || it.endsWith(".rxdata") } -> "RPG Maker XP (necesita el motor mkxp-z)"
             has { it.endsWith("data.win") || it.endsWith("game.droid") } -> "GameMaker"
             has { it.endsWith(".pck") } -> "Godot"
             has { it.contains("renpy/") || it.endsWith(".rpa") || it.endsWith(".rpyc") } -> "Ren'Py"
