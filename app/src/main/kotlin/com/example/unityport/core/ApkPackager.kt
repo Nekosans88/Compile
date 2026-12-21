@@ -6,6 +6,7 @@ import androidx.documentfile.provider.DocumentFile
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.InputStream
 import java.util.zip.*
 
 /** Juego de PC (Mono) -> plantilla Unity Android + datos del juego + overlay -> aapt2 -> zipalign -> apksig. */
@@ -38,6 +39,9 @@ class ApkPackager(private val ctx: Context, private val cfg: PortConfig, private
 
             out.putNextEntry(ZipEntry("assets/touch_layout.json"))
             out.write(Json.encodeToString(ListSerializer(TouchButton.serializer()), cfg.buttons).toByteArray())
+            out.closeEntry()
+            out.putNextEntry(ZipEntry("assets/unityport_quality.txt"))
+            out.write(cfg.quality.name.lowercase().toByteArray())
             out.closeEntry()
 
             if (hasOverlay) {
@@ -75,8 +79,8 @@ class ApkPackager(private val ctx: Context, private val cfg: PortConfig, private
         val activity = if (hasOverlay) "com.unityport.overlay.OverlayActivity" else "com.unity3d.player.UnityPlayerActivity"
         xml.writeText("""<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="${cfg.packageName}">
-  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
-  <uses-feature android:glEsVersion="0x00030002" android:required="true"/>
+  <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34"/>
+  <uses-feature android:glEsVersion="0x00030000" android:required="false"/>
   <uses-permission android:name="android.permission.INTERNET"/>
   <application android:label="${cfg.appName}" android:extractNativeLibs="true" android:hardwareAccelerated="true">
     <activity android:name="$activity" android:exported="true"
@@ -91,7 +95,7 @@ class ApkPackager(private val ctx: Context, private val cfg: PortConfig, private
         val out = File(dir, "base.apk")
         val androidJar = File(ctx.filesDir, "android.jar").also { if (!it.exists()) ctx.assets.open("android.jar").use { i -> it.outputStream().use { o -> i.copyTo(o) } } }
         run(listOf(File(nativeDir, "libaapt2.so").path, "link", "-o", out.path, "--manifest", xml.path,
-            "-I", androidJar.path, "--min-sdk-version", "26", "--target-sdk-version", "34"))
+            "-I", androidJar.path, "--min-sdk-version", "24", "--target-sdk-version", "34"))
         return out
     }
 
@@ -105,9 +109,7 @@ class ApkPackager(private val ctx: Context, private val cfg: PortConfig, private
                 val r = if (rel.isEmpty()) name else "$rel/$name"
                 if (f.isDirectory) walk(f, r)
                 else if (PcPaths.keep(r, info.backend)) {
-                    out.putNextEntry(ZipEntry("assets/bin/Data/$r"))
-                    ctx.contentResolver.openInputStream(f.uri)!!.use { it.copyTo(out) }
-                    out.closeEntry()
+                    ctx.contentResolver.openInputStream(f.uri)!!.use { writeAsset(out, r, it) }
                 }
             }
         }
@@ -124,15 +126,41 @@ class ApkPackager(private val ctx: Context, private val cfg: PortConfig, private
                     if (!e.isDirectory) {
                         val rel = PcPaths.relUnderData(e.name)
                         if (rel != null && PcPaths.keep(rel, info.backend) && seen.add(rel)) {
-                            out.putNextEntry(ZipEntry("assets/bin/Data/$rel"))
-                            zis.copyTo(out)
-                            out.closeEntry()
+                            writeAsset(out, rel, zis)
                         }
                     }
                     e = zis.nextEntry
                 }
             }
         }
+    }
+
+    /** Copia un archivo del juego; en LOW/MEDIUM reduce las imágenes sueltas para ahorrar RAM y tamaño. */
+    private fun writeAsset(out: ZipOutputStream, rel: String, input: InputStream) {
+        val path = "assets/bin/Data/$rel"
+        if (!ImageOptimizer.isImage(rel)) {
+            out.putNextEntry(ZipEntry(path))
+            input.copyTo(out)
+            out.closeEntry()
+            return
+        }
+        val buf = java.io.ByteArrayOutputStream()
+        val tmp = ByteArray(65536)
+        var over = false
+        while (true) {
+            val n = input.read(tmp)
+            if (n < 0) break
+            if (buf.size() + n > 24 * 1024 * 1024) { over = true; break }
+            buf.write(tmp, 0, n)
+        }
+        out.putNextEntry(ZipEntry(path))
+        if (over) {
+            buf.writeTo(out)
+            input.copyTo(out)
+        } else {
+            out.write(ImageOptimizer.optimize(buf.toByteArray(), rel, cfg.quality))
+        }
+        out.closeEntry()
     }
 
     private fun run(cmd: List<String>) {

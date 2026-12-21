@@ -31,12 +31,22 @@ class ApkRepacker(private val ctx: Context, private val cfg: PortConfig) {
                 z.entries().asSequence()
                     .filter { !it.name.startsWith("META-INF/") && it.name != "assets/touch_layout.json" }
                     .forEach { e ->
+                        if (cfg.quality != Quality.HIGH && ImageOptimizer.isImage(e.name) &&
+                            e.size in 1..(24 * 1024 * 1024)) {
+                            val raw = z.getInputStream(e).use { it.readBytes() }
+                            val opt = ImageOptimizer.optimize(raw, e.name, cfg.quality)
+                            if (opt !== raw) {
+                                out.putNextEntry(ZipEntry(e.name)); out.write(opt); out.closeEntry()
+                                return@forEach
+                            }
+                        }
                         val ne = ZipEntry(e.name)
                         if (e.method == ZipEntry.STORED) { ne.method = ZipEntry.STORED; ne.size = e.size; ne.compressedSize = e.size; ne.crc = e.crc }
                         out.putNextEntry(ne); z.getInputStream(e).use { it.copyTo(out) }; out.closeEntry()
                     }
             }
             out.putNextEntry(ZipEntry("assets/touch_layout.json")); out.write(layout); out.closeEntry()
+            out.putNextEntry(ZipEntry("assets/unityport_quality.txt")); out.write(cfg.quality.name.lowercase().toByteArray()); out.closeEntry()
             ctx.assets.list("overlay")?.filter { !it.endsWith(".dex") }?.forEach { n ->
                 val bytes = ctx.assets.open("overlay/$n").readBytes()
                 val e = if (n.endsWith(".so")) ZipEntry("lib/arm64-v8a/$n").apply {
