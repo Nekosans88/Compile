@@ -24,7 +24,8 @@ class PortWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
 
     private fun foreground(pct: Int, msg: String): ForegroundInfo {
         val nm = applicationContext.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel("port", "Port", NotificationManager.IMPORTANCE_LOW))
+        if (android.os.Build.VERSION.SDK_INT >= 26)
+            nm.createNotificationChannel(NotificationChannel("port", "Port", NotificationManager.IMPORTANCE_LOW))
         val n = NotificationCompat.Builder(applicationContext, "port").setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle("Creando APK").setContentText(msg).setProgress(100, pct, false).setOngoing(true).build()
         return if (android.os.Build.VERSION.SDK_INT >= 29)
@@ -34,11 +35,13 @@ class PortWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         try {
             val cfg = Json.decodeFromString<PortConfig>(inputData.getString(KEY_CFG)!!)
+            val qcfg = cfg.copy(quality = MemoryGuard.recommend(applicationContext, cfg.quality))
             setProgress(workDataOf(KEY_PCT to 2, KEY_MSG to "Analizando juego"))
             val an = UnityAnalyzer(applicationContext)
             val progress = { pct: Int, msg: String ->
                 setForegroundAsync(foreground(pct, msg)); setProgressAsync(workDataOf(KEY_PCT to pct, KEY_MSG to msg)); Unit
             }
+            if (qcfg.quality != cfg.quality) progress(3, "Calidad ajustada a ${qcfg.quality.name} por la memoria del teléfono")
             val uri = Uri.parse(cfg.gameTreeUri)
             val apk = if (cfg.sourceIsApk) {
                 val info = an.analyzeApk(uri)
@@ -47,9 +50,9 @@ class PortWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
                 if (info.backend == Backend.IL2CPP) require(info.metadataVersion != null) {
                     "global-metadata.dat ausente, cifrado o con formato no est\u00e1ndar (protecci\u00f3n anti-mod)."
                 }
-                ApkRepacker(applicationContext, cfg).build(progress)
+                ApkRepacker(applicationContext, qcfg).build(progress)
             } else {
-                val web = WebGameBuilder(applicationContext, cfg)
+                val web = WebGameBuilder(applicationContext, qcfg)
                 val webKind = web.probe()
                 if (webKind != null) {
                     progress(3, "Juego web detectado: ${webKind.label}")
@@ -66,8 +69,7 @@ class PortWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
                     "Opciones: recompilar desde el proyecto Unity original o usar la versi\u00f3n de Android del juego (modo APK)."
                 }
                 TemplateStore.ensure(applicationContext, info, progress)
-                val q = MemoryGuard.recommend(applicationContext, cfg.quality)
-                ApkPackager(applicationContext, cfg.copy(quality = q), info).build(progress)
+                ApkPackager(applicationContext, qcfg, info).build(progress)
                 }
             }
             Result.success(workDataOf(KEY_APK to apk.path))

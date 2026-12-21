@@ -174,7 +174,7 @@ class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
             }
         }
         if (big) return
-        val bytes = buf.toByteArray()
+        val bytes = if (ImageOptimizer.isImage(rel)) ImageOptimizer.optimize(buf.toByteArray(), rel, cfg.quality) else buf.toByteArray()
         val e = ZipEntry(path)
         e.method = ZipEntry.STORED; e.size = bytes.size.toLong(); e.compressedSize = e.size
         e.crc = java.util.zip.CRC32().also { it.update(bytes) }.value
@@ -226,6 +226,9 @@ class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
                 out.putNextEntry(ZipEntry("assets/webgame_kind.txt")); out.write(kindTag.toByteArray()); out.closeEntry()
                 out.putNextEntry(ZipEntry("assets/touch_layout.json"))
                 out.write(Json.encodeToString(ListSerializer(TouchButton.serializer()), buttons).toByteArray())
+                out.closeEntry()
+                out.putNextEntry(ZipEntry("assets/unityport_quality.txt"))
+                out.write(cfg.quality.name.lowercase().toByteArray())
                 out.closeEntry()
 
                 val seen = HashSet<String>()
@@ -283,7 +286,7 @@ class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
         xml.writeText("""<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="${cfg.packageName}"
   android:versionCode="1" android:versionName="1.0">
-  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
+  <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34"/>
   <uses-permission android:name="android.permission.INTERNET"/>
   <application android:label="$label" $iconAttr android:hardwareAccelerated="true" android:allowBackup="false">
     <activity android:name="com.unityport.overlay.WebGameActivity" android:exported="true"
@@ -297,7 +300,7 @@ class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
         val aapt = File(Tools.dir(ctx), "libaapt2.so").path
         val out = File(dir, "base.apk")
         val cmd = mutableListOf(aapt, "link", "-o", out.path, "--manifest", xml.path, "-I", androidJar.path,
-            "--min-sdk-version", "26", "--target-sdk-version", "34")
+            "--min-sdk-version", "24", "--target-sdk-version", "34")
         if (iconPng != null) {
             val compiled = File(dir, "compiled.zip")
             run(listOf(aapt, "compile", "--dir", File(dir, "res").path, "-o", compiled.path))
