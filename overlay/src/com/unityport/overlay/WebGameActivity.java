@@ -179,11 +179,13 @@ public class WebGameActivity extends Activity {
             return padNames.isEmpty() ? "ninguno conectado" : TextUtils.join(", ", padNames);
         }
         @Override public boolean rendererSupported() { return kind.startsWith("rpg"); }
+        @Override public void onInject(String what) { addLog("entrada: " + what); }
     };
 
     private void applySettings(boolean allowReload) {
-        fpsEnabled = prefs.getBoolean("fps", false);
-        logEnabled = prefs.getBoolean("log", true);
+        boolean lite = prefs.getBoolean("lite", false);
+        fpsEnabled = prefs.getBoolean("fps", false) && !lite;
+        logEnabled = prefs.getBoolean("log", true) && !lite;
         fpsView.setVisibility(fpsEnabled ? View.VISIBLE : View.GONE);
         badge.setVisibility(logEnabled ? View.VISIBLE : View.GONE);
         WindowManager.LayoutParams lp = getWindow().getAttributes();
@@ -223,6 +225,8 @@ public class WebGameActivity extends Activity {
             boolean pad = (src & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
                     || (src & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK;
             if (pad) names.add(d.getName());
+            if (announce && (pad || (src & InputDevice.SOURCE_DPAD) == InputDevice.SOURCE_DPAD))
+                addLog("dispositivo de entrada: " + d.getName() + " fuentes=0x" + Integer.toHexString(src) + (pad ? " [mando]" : ""));
         }
         boolean was = !padNames.isEmpty();
         padNames.clear();
@@ -378,6 +382,31 @@ public class WebGameActivity extends Activity {
         return alt == null ? null : matchCase(alt);
     }
 
+    /** Qu\u00E9 teclas, toques o mandos cree RPG Maker que est\u00E1n pulsados (para cazar entradas "atascadas"). */
+    private static final String INPUT_JS =
+        "(function(){try{var o=[];if(window.Input&&Input._currentState){var k=[];"
+        + "for(var x in Input._currentState){if(Input._currentState[x])k.push(x)}o.push('Input pulsado=['+k.join(',')+']')}"
+        + "if(window.TouchInput&&TouchInput.isPressed){o.push('touch='+TouchInput.isPressed())}"
+        + "o.push('gamepads='+(navigator.getGamepads?navigator.getGamepads().length:'n/d'));return o.join(' | ')}"
+        + "catch(e){return 'err '+e}})()";
+
+    private void inputSnapshot(final int ms) {
+        web.postDelayed(() -> web.evaluateJavascript(INPUT_JS, v -> addLog("estado de entrada +" + (ms / 1000) + "s: " + v)), ms);
+    }
+
+    /** WAV mudo de 0,1 s (8 kHz, 8 bits, mono). */
+    private static final byte[] SILENT_WAV = buildSilentWav();
+
+    private static byte[] buildSilentWav() {
+        int n = 800;
+        java.nio.ByteBuffer bb = java.nio.ByteBuffer.allocate(44 + n).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        bb.put("RIFF".getBytes()).putInt(36 + n).put("WAVE".getBytes()).put("fmt ".getBytes()).putInt(16)
+          .putShort((short) 1).putShort((short) 1).putInt(8000).putInt(8000).putShort((short) 1).putShort((short) 8)
+          .put("data".getBytes()).putInt(n);
+        for (int i = 0; i < n; i++) bb.put((byte) 0x80);
+        return bb.array();
+    }
+
     private static final String HEAD_SNIPPET =
         "<style>html,body{touch-action:none;overscroll-behavior:none;-webkit-user-select:none;user-select:none;"
         + "-webkit-tap-highlight-color:transparent}</style>"
@@ -389,7 +418,8 @@ public class WebGameActivity extends Activity {
         + "return a.call(this,t,f,o)}})();"
         + "(function(){var n=0,t=performance.now();function f(now){n++;if(now-t>=1000){"
         + "try{if(UnityPortBridge.fpsOn())UnityPortBridge.fps(Math.round(n*1000/(now-t)))}catch(e){}"
-        + "n=0;t=now}requestAnimationFrame(f)}requestAnimationFrame(f)})();</script>";
+        + "n=0;t=now}requestAnimationFrame(f)}requestAnimationFrame(f)})();"
+        + "try{Object.defineProperty(navigator,'getGamepads',{value:function(){return []}})}catch(e){}</script>";
 
     /** Inserta el fragmento justo despu\u00E9s de <head ...> sin re-codificar el texto del juego. */
     private static byte[] injectHead(byte[] html, String snippet) {
@@ -426,13 +456,20 @@ public class WebGameActivity extends Activity {
     }
 
     // ---------- consola y di\u00E1logos de JavaScript ----------
+    private int consoleCount = 0, sameErr = 0;
+    private String lastErr = "";
+
     private final class Chrome extends WebChromeClient {
         @Override
         public boolean onConsoleMessage(ConsoleMessage m) {
             boolean isError = m.messageLevel() == ConsoleMessage.MessageLevel.ERROR;
             if (!logEnabled && !isError) return true;
+            if (!isError && ++consoleCount > 300) return true; // evita que un plugin muy hablador frene el juego
             String msg = m.message() == null ? "" : m.message();
             if (msg.contains("Unable to preventDefault inside passive") || msg.contains("willReadFrequently")) return true;
+            if (isError) {
+                if (msg.equals(lastErr)) { if (++sameErr > 3) return true; } else { lastErr = msg; sameErr = 0; }
+            }
             String src = m.sourceId() == null ? "" : m.sourceId().replace("https://" + HOST + "/", "");
             String line = m.messageLevel() + ": " + msg + "  (" + src + ":" + m.lineNumber() + ")";
             if (isError) countError(line); else addLog(line);
@@ -471,6 +508,12 @@ public class WebGameActivity extends Activity {
             headers.put("Access-Control-Allow-Origin", "*");
             String real = resolveAsset(path);
             if (real == null) {
+                String lp = path.toLowerCase();
+                // Audio opcional que el juego pide y no trae: se sirve silencio para que no falle la escena.
+                if (lp.endsWith(".ogg") || lp.endsWith(".mp3") || lp.endsWith(".m4a") || lp.endsWith(".wav")) {
+                    addLog("audio faltante (se usa silencio): " + path);
+                    return new WebResourceResponse("audio/wav", null, 200, "OK", headers, new ByteArrayInputStream(SILENT_WAV));
+                }
                 if (!path.equals("favicon.ico")) countError("404 no encontrado: " + path);
                 return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", headers, new ByteArrayInputStream(new byte[0]));
             }
@@ -511,6 +554,7 @@ public class WebGameActivity extends Activity {
         @Override
         public void onPageFinished(WebView view, String url) {
             addLog("p\u00E1gina cargada: " + url);
+            inputSnapshot(2000); inputSnapshot(6000); inputSnapshot(12000);
         }
 
         @Override
@@ -561,11 +605,11 @@ public class WebGameActivity extends Activity {
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) hideSystemUi();
+        if (hasFocus) hideSystemUi(); else if (overlay != null) overlay.releaseAll();
     }
 
     @Override public void onBackPressed() { overlay.tap("Esc"); }
-    @Override protected void onPause() { super.onPause(); web.onPause(); }
+    @Override protected void onPause() { if (overlay != null) overlay.releaseAll(); super.onPause(); web.onPause(); }
     @Override protected void onResume() { super.onResume(); web.onResume(); hideSystemUi(); }
 
     @Override protected void onDestroy() {

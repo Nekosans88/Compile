@@ -42,6 +42,8 @@ final class ControlsOverlay extends FrameLayout {
         /** Unity no expone sus FPS reales ni tiene bot\u00F3n de registro: esas actividades devuelven false. */
         default boolean fpsSupported() { return true; }
         default boolean logSupported() { return true; }
+        /** Diagn\u00F3stico: avisa de las primeras teclas inyectadas. */
+        default void onInject(String what) { }
     }
 
     static final class Btn {
@@ -57,6 +59,8 @@ final class ControlsOverlay extends FrameLayout {
     private final Activity act;
     private final SharedPreferences prefs;
     private final Callbacks cb;
+    private final java.util.HashSet<Integer> held = new java.util.HashSet<>();
+    private int injectLogged = 0;
     private final List<Btn> btns = new ArrayList<>();
     private final TextView gear;
     private final LinearLayout bar;
@@ -157,6 +161,7 @@ final class ControlsOverlay extends FrameLayout {
     private static boolean isDir(String k) { return k.equals("Up") || k.equals("Down") || k.equals("Left") || k.equals("Right"); }
 
     private void rebuild() {
+        releaseAll();
         for (int i = getChildCount() - 1; i >= 0; i--) {
             View c = getChildAt(i);
             if (c instanceof BtnView || c instanceof StickView) removeViewAt(i);
@@ -234,6 +239,7 @@ final class ControlsOverlay extends FrameLayout {
     public boolean onTouchEvent(MotionEvent e) { return editing; } // en edici\u00F3n no se filtran toques al juego
 
     private void setEditing(boolean on) {
+        releaseAll();
         editing = on;
         bar.setVisibility(on ? View.VISIBLE : View.GONE);
         gear.setVisibility(on ? View.GONE : View.VISIBLE);
@@ -248,10 +254,28 @@ final class ControlsOverlay extends FrameLayout {
 
     void injectCode(int code, boolean down) {
         if (code == KeyEvent.KEYCODE_UNKNOWN) return;
+        if (down) held.add(code); else held.remove(code);
+        if (cb != null && injectLogged < 40) {
+            injectLogged++;
+            cb.onInject(KeyEvent.keyCodeToString(code) + (down ? " abajo" : " arriba"));
+        }
         long now = SystemClock.uptimeMillis();
         KeyEvent ev = new KeyEvent(now, now, down ? KeyEvent.ACTION_DOWN : KeyEvent.ACTION_UP, code, 0, 0,
                 KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD);
         act.dispatchKeyEvent(ev);
+    }
+
+    /** Suelta todas las teclas que sigan "pulsadas" (foco perdido, men\u00FA abierto o botones reconstruidos). */
+    void releaseAll() {
+        if (held.isEmpty()) return;
+        for (Integer c : new ArrayList<>(held)) injectCode(c, false);
+        held.clear();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        releaseAll();
+        super.onDetachedFromWindow();
     }
 
     private void inject(String key, boolean down) { injectCode(KeyMap.code(key), down); }
@@ -420,6 +444,7 @@ final class ControlsOverlay extends FrameLayout {
     }
 
     private void showMenu() {
+        releaseAll();
         final List<String> labels = new ArrayList<>();
         final List<Act> acts = new ArrayList<>();
 
@@ -446,6 +471,10 @@ final class ControlsOverlay extends FrameLayout {
             if (cb.logSupported()) {
                 labels.add("Bot\u00F3n de registro (Log): " + onOff(flag("log", true)));
             acts.add(() -> toggle("log", true));
+            }
+            if (cb.fpsSupported()) {
+                labels.add("Modo ligero (sin FPS ni registros, m\u00E1s fluido): " + onOff(flag("lite", false)));
+                acts.add(() -> toggle("lite", false));
             }
             labels.add("Limitar a 60 Hz (ahorra bater\u00EDa): " + onOff(flag("hz60", true)));
             acts.add(() -> toggle("hz60", true));

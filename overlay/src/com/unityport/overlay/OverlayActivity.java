@@ -83,6 +83,12 @@ public class OverlayActivity extends com.unity3d.player.UnityPlayerActivity {
     }
 
     @Override
+    protected void onPause() {
+        if (overlay != null) overlay.releaseAll();
+        super.onPause();
+    }
+
+    @Override
     protected void onDestroy() {
         if (inputManager != null) inputManager.unregisterInputDeviceListener(padListener);
         super.onDestroy();
