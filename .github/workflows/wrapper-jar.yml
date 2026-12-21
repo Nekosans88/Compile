@@ -1,0 +1,37 @@
+name: Generar gradle-wrapper.jar
+on:
+  push:
+    paths:
+      - '.github/workflows/wrapper-jar.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  jar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Generar y subir wrapper jar
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.9-bin.zip
+          unzip -q /tmp/gradle.zip -d /tmp
+          rm -rf /tmp/wrapgen && mkdir -p /tmp/wrapgen
+          cd /tmp/wrapgen
+          /tmp/gradle-8.9/bin/gradle wrapper --gradle-version 8.9 --distribution-type bin --no-daemon
+          test -f /tmp/wrapgen/gradle/wrapper/gradle-wrapper.jar
+          cp /tmp/wrapgen/gradle/wrapper/gradle-wrapper.jar "$GITHUB_WORKSPACE/gradle/wrapper/gradle-wrapper.jar"
+          cd "$GITHUB_WORKSPACE"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add gradle/wrapper/gradle-wrapper.jar
+          if git diff --cached --quiet; then
+            echo "El jar ya existe y es identico"
+          else
+            git commit -m "Añade gradle-wrapper.jar"
+            git push
+          fi
