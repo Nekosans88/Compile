@@ -1,5 +1,6 @@
 package com.unityport.overlay;
 
+import android.content.ComponentCallbacks2;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.hardware.input.InputManager;
@@ -7,21 +8,27 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
+import android.util.DisplayMetrics;
 import android.view.InputDevice;
+import android.view.SurfaceView;
+import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.Toast;
+import java.io.InputStream;
 import java.util.ArrayList;
 
 /**
- * Activity de Unity + capa de controles t\u00E1ctiles editables (cruceta o joystick, men\u00FA \u2699).
- * Unity ya lee los mandos por su cuenta: aqu\u00ED solo se detectan para ocultar los botones t\u00E1ctiles.
+ * Activity de Unity + capa de controles táctiles editables (cruceta o joystick, menú ⚙).
+ * Unity ya lee los mandos por su cuenta: aquí solo se detectan para ocultar los botones táctiles.
  */
 public class OverlayActivity extends com.unity3d.player.UnityPlayerActivity {
     private ControlsOverlay overlay;
     private SharedPreferences prefs;
     private InputManager inputManager;
     private final ArrayList<String> padNames = new ArrayList<>();
+    private float renderScale = 1f;
+    private int fixedW, fixedH, scaleTries;
 
     private final ControlsOverlay.Callbacks callbacks = new ControlsOverlay.Callbacks() {
         @Override public void onSettingChanged(String key) {
@@ -39,6 +46,8 @@ public class OverlayActivity extends com.unity3d.player.UnityPlayerActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences("unityport_controls", 0);
+        String quality = readAsset("unityport_quality.txt", "medium");
+        renderScale = quality.equals("low") ? 0.75f : quality.equals("medium") ? 0.9f : 1f;
         overlay = new ControlsOverlay(this, callbacks);
         addContentView(overlay, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -48,11 +57,59 @@ public class OverlayActivity extends com.unity3d.player.UnityPlayerActivity {
         checkPads(true);
     }
 
-    /** 60 Hz fijos ahorran bater\u00EDa y evitan saltos de ritmo en pantallas de 90/120 Hz. */
+    private String readAsset(String name, String fallback) {
+        try (InputStream in = getAssets().open(name)) {
+            byte[] b = new byte[64];
+            int n = in.read(b);
+            return n > 0 ? new String(b, 0, n, "UTF-8").trim() : fallback;
+        } catch (Exception e) { return fallback; }
+    }
+
+    /** 60 Hz fijos ahorran batería y evitan saltos de ritmo en pantallas de 90/120 Hz. */
     private void applyHz() {
         WindowManager.LayoutParams lp = getWindow().getAttributes();
         lp.preferredRefreshRate = prefs.getBoolean("hz60", true) ? 60f : 0f;
         getWindow().setAttributes(lp);
+    }
+
+    /** En gama baja se renderiza a menos resolución y el compositor escala la imagen a pantalla completa. */
+    private void applyRenderScale() {
+        if (renderScale >= 0.99f) return;
+        final View root = getWindow().getDecorView();
+        scaleTries++;
+        SurfaceView sv = findSurface(root);
+        if (sv == null) {
+            if (scaleTries <= 5) root.postDelayed(new Runnable() {
+                @Override public void run() { applyRenderScale(); }
+            }, 300);
+            return;
+        }
+        int w = sv.getWidth(), h = sv.getHeight();
+        if (w <= 0 || h <= 0) {
+            DisplayMetrics dm = getResources().getDisplayMetrics();
+            w = dm.widthPixels;
+            h = dm.heightPixels;
+        }
+        int tw = Math.max(2, (int) (w * renderScale) / 2 * 2);
+        int th = Math.max(2, (int) (h * renderScale) / 2 * 2);
+        if (tw == fixedW && th == fixedH) return;
+        try {
+            sv.getHolder().setFixedSize(tw, th);
+            fixedW = tw;
+            fixedH = th;
+        } catch (Throwable ignored) { }
+    }
+
+    private SurfaceView findSurface(View v) {
+        if (v instanceof SurfaceView) return (SurfaceView) v;
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                SurfaceView s = findSurface(g.getChildAt(i));
+                if (s != null) return s;
+            }
+        }
+        return null;
     }
 
     private final InputManager.InputDeviceListener padListener = new InputManager.InputDeviceListener() {
@@ -79,6 +136,29 @@ public class OverlayActivity extends com.unity3d.player.UnityPlayerActivity {
         if (announce && was != now) {
             Toast.makeText(this, now ? "Mando detectado: " + TextUtils.join(", ", padNames) : "Mando desconectado",
                     Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        scaleTries = 0;
+        applyRenderScale();
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+                || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+            if (overlay != null) overlay.releaseAll();
+            if (renderScale > 0.5f) {
+                renderScale = 0.5f;
+                fixedW = 0;
+                fixedH = 0;
+                scaleTries = 0;
+                applyRenderScale();
+            }
         }
     }
 

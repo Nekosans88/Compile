@@ -3,6 +3,7 @@ package com.unityport.overlay;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ClipData;
+import android.content.ComponentCallbacks2;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -64,6 +65,7 @@ public class WebGameActivity extends Activity {
     private String entry = "index.html";
     private String kind = "html5";
     private String currentRenderer = "auto";
+    private boolean lowQuality;
     private final ArrayDeque<String> log = new ArrayDeque<>();
     private int errors = 0;
     private volatile boolean fpsEnabled = false;
@@ -88,7 +90,9 @@ public class WebGameActivity extends Activity {
         prefs = getSharedPreferences("unityport_controls", 0);
         entry = readAsset("webgame_entry.txt", "index.html").trim();
         kind = readAsset("webgame_kind.txt", "html5").trim();
-        currentRenderer = prefs.getString("renderer", "auto");
+        lowQuality = readAsset("unityport_quality.txt", "medium").trim().equals("low");
+        currentRenderer = prefs.contains("renderer") ? prefs.getString("renderer", "auto")
+                : (lowQuality ? "canvas" : "auto");
         boolean rpg = kind.startsWith("rpg");
 
         FrameLayout root = new FrameLayout(this);
@@ -102,11 +106,16 @@ public class WebGameActivity extends Activity {
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
-        s.setCacheMode(WebSettings.LOAD_DEFAULT);
-        WebView.setWebContentsDebuggingEnabled(true);
-        web.clearCache(true); // evita servir archivos viejos si se vuelve a crear el APK
+        s.setSupportZoom(false);
+        s.setBuiltInZoomControls(false);
+        s.setDisplayZoomControls(false);
+        s.setJavaScriptCanOpenWindowsAutomatically(false);
+        s.setCacheMode(lowQuality ? WebSettings.LOAD_NO_CACHE : WebSettings.LOAD_DEFAULT);
+        if (Build.VERSION.SDK_INT >= 26) s.setOffscreenPreRaster(false);
+        WebView.setWebContentsDebuggingEnabled(!lowQuality);
+        if (!lowQuality) web.clearCache(true); // evita servir archivos viejos si se vuelve a crear el APK
         web.addJavascriptInterface(new Bridge(), "UnityPortBridge");
-        web.setWebViewClient(new AssetClient());
+        web.setWebViewClient(Build.VERSION.SDK_INT >= 26 ? new AssetClient26() : new AssetClient());
         web.setWebChromeClient(new Chrome());
         web.setLayerType(View.LAYER_TYPE_HARDWARE, null); // composici\u00F3n por GPU
         if (Build.VERSION.SDK_INT >= 26) web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true);
@@ -183,7 +192,7 @@ public class WebGameActivity extends Activity {
     };
 
     private void applySettings(boolean allowReload) {
-        boolean lite = prefs.getBoolean("lite", false);
+        boolean lite = prefs.getBoolean("lite", lowQuality);
         fpsEnabled = prefs.getBoolean("fps", false) && !lite;
         logEnabled = prefs.getBoolean("log", true) && !lite;
         fpsView.setVisibility(fpsEnabled ? View.VISIBLE : View.GONE);
@@ -191,7 +200,8 @@ public class WebGameActivity extends Activity {
         WindowManager.LayoutParams lp = getWindow().getAttributes();
         lp.preferredRefreshRate = prefs.getBoolean("hz60", true) ? 60f : 0f;
         getWindow().setAttributes(lp);
-        String r = prefs.getString("renderer", "auto");
+        String r = prefs.contains("renderer") ? prefs.getString("renderer", "auto")
+                : (lowQuality ? "canvas" : "auto");
         if (allowReload && !r.equals(currentRenderer)) {
             currentRenderer = r;
             web.loadUrl(startUrl());
@@ -407,6 +417,12 @@ public class WebGameActivity extends Activity {
         return bb.array();
     }
 
+    /** En LOW: limita a 30 FPS y fuerza densidad 1 para aliviar GPU y memoria. */
+    private static final String LOW_SNIPPET =
+        "<script>(function(){try{Object.defineProperty(window,'devicePixelRatio',{get:function(){return 1}})}catch(e){}"
+        + "var r=window.requestAnimationFrame;if(r){var last=0;window.requestAnimationFrame=function(cb){return r.call(window,function(t){"
+        + "if(t-last>=32){last=t;cb(t)}else{window.requestAnimationFrame(cb)}})}}})();</script>";
+
     private static final String HEAD_SNIPPET =
         "<style>html,body{touch-action:none;overscroll-behavior:none;-webkit-user-select:none;user-select:none;"
         + "-webkit-tap-highlight-color:transparent}</style>"
@@ -496,7 +512,7 @@ public class WebGameActivity extends Activity {
     }
 
     /** Sirve los archivos de assets/www como si fueran un sitio https, para que XHR, audio y fuentes funcionen. */
-    private final class AssetClient extends WebViewClient {
+    private class AssetClient extends WebViewClient {
         @Override
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
             Uri u = request.getUrl();
@@ -530,7 +546,7 @@ public class WebGameActivity extends Activity {
                 }
                 if (real.equals(entry)) {
                     try (InputStream hin = getAssets().open("www/" + real)) {
-                        byte[] html = injectHead(readAll(hin), HEAD_SNIPPET);
+                        byte[] html = injectHead(readAll(hin), lowQuality ? LOW_SNIPPET + HEAD_SNIPPET : HEAD_SNIPPET);
                         return new WebResourceResponse("text/html", "UTF-8", 200, "OK", headers, new ByteArrayInputStream(html));
                     }
                 }
@@ -557,6 +573,10 @@ public class WebGameActivity extends Activity {
             inputSnapshot(2000); inputSnapshot(6000); inputSnapshot(12000);
         }
 
+    }
+
+    /** onRenderProcessGone existe desde API 26: se aísla para no cargar esta clase en Android 7. */
+    private final class AssetClient26 extends AssetClient {
         @Override
         public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
             countError("El proceso del WebView termin\u00F3 (fallo=" + detail.didCrash() + "). Reinicia el juego.");
@@ -611,6 +631,19 @@ public class WebGameActivity extends Activity {
     @Override public void onBackPressed() { overlay.tap("Esc"); }
     @Override protected void onPause() { if (overlay != null) overlay.releaseAll(); super.onPause(); web.onPause(); }
     @Override protected void onResume() { super.onResume(); web.onResume(); hideSystemUi(); }
+
+    @SuppressWarnings("deprecation")
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+                || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+            if (overlay != null) overlay.releaseAll();
+            if (web != null) {
+                web.freeMemory();
+                web.clearCache(true);
+            }
+        }
+    }
 
     @Override protected void onDestroy() {
         super.onDestroy();
