@@ -43,7 +43,8 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
 
     data class TplState(
         val list: List<String> = emptyList(), val useInstalled: Boolean = true, val useRemote: Boolean = true,
-        val close: Boolean = false, val url: String = TemplateStore.DEFAULT_URL, val msg: String? = null, val busy: Boolean = false
+        val close: Boolean = false, val url: String = TemplateStore.DEFAULT_URL, val msg: String? = null, val busy: Boolean = false,
+        val found: List<InstalledTemplate>? = null, val searching: Boolean = false, val searchMsg: String? = null
     )
     private val tprefs = app.getSharedPreferences("templates", 0)
     private val _tpl = MutableStateFlow(TplState(
@@ -65,6 +66,53 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
             val r = runCatching { TemplateStore.importFromUri(getApplication(), u) }
             _tpl.update { st -> st.copy(busy = false, list = TemplateStore.list(getApplication()),
                 msg = r.fold({ "Plantilla guardada: ${it.version} (${it.backend.name.lowercase()})" }, { "No se pudo importar: ${it.message}" })) }
+        }
+    }
+
+    /** Busca apps Unity instaladas compatibles con la versión del juego elegido y las muestra para elegir una. */
+    fun searchInstalledTemplates() {
+        val s = _s.value
+        val uri = s.treeUri
+        if (uri == null) {
+            _tpl.update { it.copy(found = null, searching = false, searchMsg = "Elegí primero el juego para saber qué versión de Unity necesita.") }
+            return
+        }
+        if (s.sourceIsApk) {
+            _tpl.update { it.copy(found = null, searching = false, searchMsg = "El modo APK no necesita plantilla: usa el motor del propio APK.") }
+            return
+        }
+        _tpl.update { it.copy(found = null, searching = true, searchMsg = "Buscando apps Unity instaladas compatibles…") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val app = getApplication<Application>()
+            val r = runCatching {
+                val an = UnityAnalyzer(app)
+                val info = if (s.sourceIsZip) an.analyzeZip(uri) else an.analyze(uri)
+                require(info.backend != Backend.IL2CPP) { "Los juegos de PC con IL2CPP no usan plantilla: hay que recompilarlos para Android." }
+                info to TemplateStore.findInstalled(app, info, tprefs.getBoolean("close", false))
+            }
+            _tpl.update { st -> r.fold({ (info, apps) ->
+                st.copy(searching = false, found = apps, searchMsg = if (apps.isEmpty())
+                    "No hay ninguna app Unity instalada compatible con Unity ${info.unityVersion} (${info.backend.name.lowercase()}). " +
+                        "Instala una app hecha con Unity ${info.unityVersion} o importa un APK de Unity de esa versión." else null)
+            }, { err -> st.copy(searching = false, found = null, searchMsg = "No se pudo buscar: ${err.message}") }) }
+        }
+    }
+
+    /** Crea la plantilla con el runtime de la app instalada que el usuario eligió. */
+    fun useInstalledTemplate(app: InstalledTemplate) {
+        val s = _s.value
+        val uri = s.treeUri
+        _tpl.update { it.copy(busy = true, msg = "Copiando plantilla de ${app.label}…") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val ctx = getApplication<Application>()
+            val r = runCatching {
+                require(uri != null) { "Elegí primero el juego" }
+                val an = UnityAnalyzer(ctx)
+                val info = if (s.sourceIsZip) an.analyzeZip(uri) else an.analyze(uri)
+                TemplateStore.importFromPackage(ctx, app.packageName, info, { _, _ -> })
+            }
+            _tpl.update { st -> st.copy(busy = false, list = TemplateStore.list(ctx),
+                msg = r.fold({ "Plantilla guardada: ${it.version} (${it.backend.name.lowercase()})" }, { "No se pudo usar ${app.label}: ${it.message}" })) }
         }
     }
 

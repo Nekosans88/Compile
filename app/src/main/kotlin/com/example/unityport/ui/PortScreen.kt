@@ -53,6 +53,11 @@ fun PortScreen(vm: PortViewModel) {
     var showTpl by remember { mutableStateOf(false) }
     val scheme = MaterialTheme.colorScheme
 
+    // Al abrir Plantillas busca automáticamente apps Unity instaladas compatibles con el juego elegido.
+    LaunchedEffect(showTpl, s.treeUri, s.sourceIsApk, s.sourceIsZip) {
+        if (showTpl && !tpl.busy) vm.searchInstalledTemplates()
+    }
+
     Box(Modifier.fillMaxSize().background(scheme.background)) {
         bg?.let {
             Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -109,6 +114,24 @@ fun PortScreen(vm: PortViewModel) {
                         Switch(tpl.useInstalled, vm::setUseInstalled); Spacer(Modifier.width(8.dp))
                         Text("Buscar la plantilla en mis apps instaladas", Modifier.weight(1f))
                     }
+                    OutlinedButton(onClick = vm::searchInstalledTemplates, enabled = !tpl.busy && !tpl.searching, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (tpl.searching) "Buscando apps Unity instaladas…" else "Buscar apps Unity instaladas compatibles")
+                    }
+                    tpl.found?.let { apps ->
+                        if (apps.isNotEmpty()) {
+                            Text("Apps instaladas compatibles con la versión del juego:")
+                            apps.forEach { app ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(app.label)
+                                        Text("Unity ${app.version} · ${app.backend.name.lowercase()} · ${app.packageName}", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    TextButton(onClick = { vm.useInstalledTemplate(app) }, enabled = !tpl.busy) { Text("Usar") }
+                                }
+                            }
+                        }
+                    }
+                    tpl.searchMsg?.let { Text(it) }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Switch(tpl.useRemote, vm::setUseRemote); Spacer(Modifier.width(8.dp))
                         Text("Descargar plantillas de mi servidor", Modifier.weight(1f))

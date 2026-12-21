@@ -12,6 +12,11 @@ import java.util.zip.ZipOutputStream
 
 data class TemplateInfo(val version: String, val backend: Backend)
 
+/** App Unity instalada cuyo runtime sirve como plantilla para el juego. */
+data class InstalledTemplate(
+    val packageName: String, val label: String, val version: String, val backend: Backend, val exact: Boolean
+)
+
 /**
  * Plantillas = runtime Unity de Android (libunity.so, clases, recursos) de la MISMA versión que el juego.
  * Orígenes, en orden: archivo local -> app instalada con esa versión -> servidor propio (por defecto, Releases del repo).
@@ -94,8 +99,10 @@ object TemplateStore {
         } finally { tmp.delete() }
     }
 
-    private fun importFromInstalled(ctx: Context, want: UnityInfo, close: Boolean, progress: (Int, String) -> Unit): Boolean {
+    /** Lista las apps Unity instaladas cuyo runtime sirve para el juego: misma versión exacta (o parecida si close). */
+    fun findInstalled(ctx: Context, want: UnityInfo, close: Boolean): List<InstalledTemplate> {
         val pm = ctx.packageManager
+        val out = ArrayList<InstalledTemplate>()
         for (ai in pm.getInstalledApplications(0)) {
             if (ai.packageName == ctx.packageName) continue
             val base = File(ai.sourceDir)
@@ -106,12 +113,24 @@ object TemplateStore {
             val splits = ai.splitSourceDirs?.map { File(it) }.orEmpty()
             val info = inspect(ctx, base, splits) ?: continue
             if (info.backend != want.backend) continue
-            if (!(info.version == want.unityVersion || (close && isClose(info.version, want.unityVersion)))) continue
-            progress(12, "Plantilla tomada de la app ${pm.getApplicationLabel(ai)}")
-            buildTemplate(listOf(base) + splits, fileFor(ctx, want.unityVersion, want.backend))
-            return true
+            val exact = info.version == want.unityVersion
+            if (!(exact || (close && isClose(info.version, want.unityVersion)))) continue
+            out += InstalledTemplate(ai.packageName, pm.getApplicationLabel(ai).toString(), info.version, info.backend, exact)
         }
-        return false
+        return out.sortedWith(compareByDescending<InstalledTemplate> { it.exact }.thenBy { it.label.lowercase() })
+    }
+
+    /** Crea la plantilla a partir de una app instalada concreta (la que eligió el usuario). */
+    fun importFromPackage(ctx: Context, packageName: String, want: UnityInfo, progress: (Int, String) -> Unit): TemplateInfo {
+        val pm = ctx.packageManager
+        val ai = try { pm.getApplicationInfo(packageName, 0) } catch (e: Exception) { error("La app elegida ya no está instalada") }
+        val base = File(ai.sourceDir)
+        val splits = ai.splitSourceDirs?.map { File(it) }.orEmpty()
+        val info = inspect(ctx, base, splits) ?: error("La app elegida no tiene un runtime Unity utilizable para este teléfono")
+        if (info.backend != want.backend) error("La app usa ${info.backend.name.lowercase()}, no ${want.backend.name.lowercase()}")
+        progress(12, "Copiando plantilla de ${pm.getApplicationLabel(ai)}")
+        buildTemplate(listOf(base) + splits, fileFor(ctx, want.unityVersion, want.backend))
+        return info
     }
 
     private fun download(ctx: Context, baseUrl: String, want: UnityInfo, close: Boolean, progress: (Int, String) -> Unit): Boolean {
@@ -150,14 +169,19 @@ object TemplateStore {
                 ?.let { it.copyTo(want); progress(10, "Usando plantilla de versión parecida: ${it.name}"); return }
         }
         if (p.getBoolean("installed", true)) {
-            progress(8, "Buscando Unity ${info.unityVersion} en tus apps instaladas")
-            if (importFromInstalled(ctx, info, close, progress)) return
+            progress(8, "Buscando apps Unity instaladas con Unity ${info.unityVersion}")
+            runCatching { findInstalled(ctx, info, close).firstOrNull()?.let { importFromPackage(ctx, it.packageName, info, progress) } }
+                .onSuccess { if (it != null) return }
         }
         if (p.getBoolean("remote", true)) {
             progress(10, "Buscando plantilla en el servidor")
             if (download(ctx, p.getString("url", DEFAULT_URL) ?: DEFAULT_URL, info, close, progress)) return
         }
-        error("No hay plantilla para Unity ${info.unityVersion} (${info.backend.name.lowercase()}). " +
-            "Abre Plantillas e importa un APK de Unity de esa versión, o sube ${want.name} a tu servidor de plantillas.")
+        val parts = ArrayList<String>()
+        if (p.getBoolean("installed", true)) parts += "no encontré ninguna app Unity instalada compatible con Unity ${info.unityVersion} (${info.backend.name.lowercase()})"
+        if (p.getBoolean("remote", true)) parts += "no se pudo descargar del servidor"
+        error("No hay plantilla para Unity ${info.unityVersion} (${info.backend.name.lowercase()}): no está guardada" +
+            (if (parts.isEmpty()) "" else " y " + parts.joinToString(" y ")) + ". " +
+            "Abre Plantillas, elige una app Unity instalada compatible o importa un APK de Unity de esa versión.")
     }
 }
