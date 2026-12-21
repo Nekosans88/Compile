@@ -12,11 +12,11 @@ Opciones reales:
   `-force-gles` / `-force-vulkan` como intent extra en el launcher de la plantilla.
 
 ## 2. Memoria en gama media
-- `MemoryGuard.recommend()` baja calidad automáticamente (<4 GB → LOW).
-- Texturas: ASTC 8x8 (2 bpp) en LOW, 6x6 (3.56 bpp) MEDIUM; limitar a `maxTexSize` y generar mips.
+- `MemoryGuard.recommend()` usa `isLowRamDevice` y baja a LOW automáticamente (<4 GB).
+- LOW real: imágenes sueltas PNG/JPEG a 1024 px (JPEG 75), escala de render Unity 0.75, WebView ligero con renderizador canvas y límite de 30 FPS.
+- ASTC 8x8/6x6 sigue pendiente: requiere integrar `astcenc` en JNI (`unity_probe.cpp`).
 - Procesar texturas en streaming (una a la vez) y liberar buffers; nunca cargar `resources.assets` completo (usar `FileChannel.map` por rangos).
-- `android:largeHeap="true"` solo para la app de port; el juego resultante: activar `Texture Streaming` y `Quality: Low`.
-- Capturar `onTrimMemory` en el overlay y reducir calidad en caliente.
+- El overlay captura `onTrimMemory` y baja la resolución de render en caliente; el visor web libera caché y memoria.
 
 ## 3. Fallos de ejecución de binarios
 - `Permission denied` al ejecutar aapt2: el binario debe ir como `lib*.so` en `jniLibs/arm64-v8a` + `useLegacyPackaging = true`.

@@ -9,7 +9,12 @@ object MemoryGuard {
         val am = ctx.getSystemService(ActivityManager::class.java)
         val mi = ActivityManager.MemoryInfo().also(am::getMemoryInfo)
         val gb = mi.totalMem / (1024.0 * 1024 * 1024)
-        return when { gb < 4 -> Quality.LOW; gb < 6 && requested == Quality.HIGH -> Quality.MEDIUM; else -> requested }
+        return when {
+            am.isLowRamDevice || mi.lowMemory -> Quality.LOW
+            gb < 4 -> Quality.LOW
+            gb < 6 && requested == Quality.HIGH -> Quality.MEDIUM
+            else -> requested
+        }
     }
     /** Presupuesto de texturas (bytes) ~ 25% de la RAM total. */
     fun textureBudget(ctx: Context): Long =

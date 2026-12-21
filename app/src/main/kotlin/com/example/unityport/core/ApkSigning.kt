@@ -33,7 +33,7 @@ object ApkSigning {
         output.delete()
         ApkSigner.Builder(listOf(signer))
             .setInputApk(input).setOutputApk(output)
-            .setMinSdkVersion(26)
+            .setMinSdkVersion(24)
             .setV1SigningEnabled(true).setV2SigningEnabled(true).setV3SigningEnabled(true)
             .build().sign()
     }

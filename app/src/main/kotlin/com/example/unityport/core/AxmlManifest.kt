@@ -33,7 +33,7 @@ object AxmlManifest {
         fun h(n: String, v: Int) = A(true, n, 0x11, num = v)
         fun b(n: String, v: Boolean) = A(true, n, 0x12, num = if (v) -1 else 0)
         val root = N("manifest", listOf(A(false, "package", 0x03, str = pkg), i("versionCode", 1), s("versionName", "1.0")), listOf(
-            N("uses-sdk", listOf(i("minSdkVersion", 26), i("targetSdkVersion", 34))),
+            N("uses-sdk", listOf(i("minSdkVersion", 24), i("targetSdkVersion", 34))),
             N("uses-permission", listOf(s("name", "android.permission.INTERNET"))),
             N("application", listOf(s("label", label), b("hardwareAccelerated", true), b("allowBackup", false)), listOf(
                 N("activity", listOf(

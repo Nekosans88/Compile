@@ -67,7 +67,7 @@ jobs:
           mkdir -p /tmp/stub /tmp/ov /tmp/ov-dex app/src/main/assets/overlay
           javac -encoding UTF-8 --release 8 -cp "$AJ" -d /tmp/stub overlay/stub/com/unity3d/player/UnityPlayerActivity.java
           javac -encoding UTF-8 --release 8 -cp "$AJ:/tmp/stub" -d /tmp/ov overlay/src/com/unityport/overlay/*.java
-          $ANDROID_HOME/build-tools/34.0.0/d8 --release --min-api 26 --lib "$AJ" --classpath /tmp/stub --output /tmp/ov-dex $(find /tmp/ov -name '*.class')
+          $ANDROID_HOME/build-tools/34.0.0/d8 --release --min-api 24 --lib "$AJ" --classpath /tmp/stub --output /tmp/ov-dex $(find /tmp/ov -name '*.class')
           cp /tmp/ov-dex/classes.dex app/src/main/assets/overlay/overlay.dex
       - uses: gradle/actions/setup-gradle@v4
         with:

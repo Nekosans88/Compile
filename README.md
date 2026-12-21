@@ -1,6 +1,6 @@
 # UnityPort Android
 
-Reempaqueta builds de Unity en un APK firmado, directamente en el teléfono (API 26+, ARM64).
+Reempaqueta builds de Unity en un APK firmado, directamente en el teléfono (API 24+; Unity en ARM64 y web también en 32 bits).
 
 > ⚠️ Úsalo solo con juegos de tu propiedad o con permiso del titular. Ver "Limitaciones".
 
