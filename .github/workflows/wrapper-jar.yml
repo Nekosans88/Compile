@@ -22,6 +22,7 @@ jobs:
           unzip -q /tmp/gradle.zip -d /tmp
           rm -rf /tmp/wrapgen && mkdir -p /tmp/wrapgen
           cd /tmp/wrapgen
+          touch settings.gradle
           /tmp/gradle-8.9/bin/gradle wrapper --gradle-version 8.9 --distribution-type bin --no-daemon
           test -f /tmp/wrapgen/gradle/wrapper/gradle-wrapper.jar
           cp /tmp/wrapgen/gradle/wrapper/gradle-wrapper.jar "$GITHUB_WORKSPACE/gradle/wrapper/gradle-wrapper.jar"
