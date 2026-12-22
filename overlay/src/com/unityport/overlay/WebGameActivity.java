@@ -404,17 +404,6 @@ public class WebGameActivity extends Activity {
         web.postDelayed(() -> web.evaluateJavascript(INPUT_JS, v -> addLog("estado de entrada +" + (ms / 1000) + "s: " + v)), ms);
     }
 
-    /** Si el motor RPG Maker carg\u00F3 pero la escena de arranque no se inici\u00F3, la inicia (evita la pantalla negra). */
-    private static final String BOOT_JS =
-        "(function(){try{if(typeof SceneManager==='undefined'||typeof Scene_Boot==='undefined')return 'sin motor';"
-        + "if(SceneManager._scene)return 'escena='+SceneManager._scene.constructor.name;"
-        + "if(SceneManager._nextScene)return 'iniciando';"
-        + "SceneManager.run(Scene_Boot);return 'arranque forzado';}catch(e){return 'err '+e}})()";
-
-    private void bootCheck(final int ms) {
-        web.postDelayed(() -> { if (web != null) web.evaluateJavascript(BOOT_JS, v -> addLog("arranque: " + v)); }, ms);
-    }
-
     /** WAV mudo de 0,1 s (8 kHz, 8 bits, mono). */
     private static final byte[] SILENT_WAV = buildSilentWav();
 
@@ -591,7 +580,6 @@ public class WebGameActivity extends Activity {
         public void onPageFinished(WebView view, String url) {
             addLog("p\u00E1gina cargada: " + url);
             inputSnapshot(2000); inputSnapshot(6000); inputSnapshot(12000);
-            bootCheck(6000);
         }
 
     }
