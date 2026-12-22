@@ -404,6 +404,17 @@ public class WebGameActivity extends Activity {
         web.postDelayed(() -> web.evaluateJavascript(INPUT_JS, v -> addLog("estado de entrada +" + (ms / 1000) + "s: " + v)), ms);
     }
 
+    /** Si el motor RPG Maker carg\u00F3 pero la escena de arranque no se inici\u00F3, la inicia (evita la pantalla negra). */
+    private static final String BOOT_JS =
+        "(function(){try{if(typeof SceneManager==='undefined'||typeof Scene_Boot==='undefined')return 'sin motor';"
+        + "if(SceneManager._scene)return 'escena='+SceneManager._scene.constructor.name;"
+        + "if(SceneManager._nextScene)return 'iniciando';"
+        + "SceneManager.run(Scene_Boot);return 'arranque forzado';}catch(e){return 'err '+e}})()";
+
+    private void bootCheck(final int ms) {
+        web.postDelayed(() -> { if (web != null) web.evaluateJavascript(BOOT_JS, v -> addLog("arranque: " + v)); }, ms);
+    }
+
     /** WAV mudo de 0,1 s (8 kHz, 8 bits, mono). */
     private static final byte[] SILENT_WAV = buildSilentWav();
 
@@ -426,6 +437,15 @@ public class WebGameActivity extends Activity {
     private static final String HEAD_SNIPPET =
         "<style>html,body{touch-action:none;overscroll-behavior:none;-webkit-user-select:none;user-select:none;"
         + "-webkit-tap-highlight-color:transparent}</style>"
+        // RPG Maker MZ no tiene Html5Audio (existe en MV). Los plugins de MV lo usan y rompen el arranque.
+        + "<script>(function(){if(typeof window.Html5Audio==='undefined'){var H=function(){};"
+        + "H.prototype={initialize:function(){},setup:function(){},clear:function(){},isPlaying:function(){return false},"
+        + "isReady:function(){return false},addLoadListener:function(){},removeLoadListener:function(){},"
+        + "addErrorListener:function(){},removeErrorListener:function(){},play:function(){},stop:function(){},"
+        + "seek:function(){},fadeIn:function(){},fadeOut:function(){},volume:0,pitch:1,pan:0};window.Html5Audio=H;}"
+        // Android WebView bloquea el evento unload: se cambia por pagehide.
+        + "var wl=window.addEventListener.bind(window);window.addEventListener=function(t,f,o){if(t==='unload'){t='pagehide'}"
+        + "return wl(t,f,o)};})();</script>"
         + "<script>(function(){var a=EventTarget.prototype.addEventListener;"
         + "EventTarget.prototype.addEventListener=function(t,f,o){"
         + "if(t==='touchstart'||t==='touchmove'||t==='touchend'||t==='wheel'||t==='mousewheel'){"
@@ -571,11 +591,12 @@ public class WebGameActivity extends Activity {
         public void onPageFinished(WebView view, String url) {
             addLog("p\u00E1gina cargada: " + url);
             inputSnapshot(2000); inputSnapshot(6000); inputSnapshot(12000);
+            bootCheck(6000);
         }
 
     }
 
-    /** onRenderProcessGone existe desde API 26: se aísla para no cargar esta clase en Android 7. */
+    /** onRenderProcessGone existe desde API 26: se a\u00EDsla para no cargar esta clase en Android 7. */
     private final class AssetClient26 extends AssetClient {
         @Override
         public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
