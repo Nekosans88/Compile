@@ -18,7 +18,7 @@ data class UiState(
     val treeUri: Uri? = null, val pkg: String = "com.port.mygame", val name: String = "My Game",
     val iconUri: Uri? = null, val quality: Quality = Quality.MEDIUM,
     val buttons: List<TouchButton> = PortConfig("", "", "").buttons,
-    val sourceIsApk: Boolean = false, val sourceIsZip: Boolean = false, val running: Boolean = false, val pct: Int = 0, val msg: String = "", val error: String? = null, val apk: File? = null
+    val sourceIsApk: Boolean = false, val sourceIsZip: Boolean = false, val running: Boolean = false, val pct: Int = 0, val msg: String = "", val error: String? = null, val apk: File? = null, val note: String? = null
 )
 
 /** mode: 0 sistema, 1 oscuro, 2 claro. bgStamp = 0 si no hay fondo. */
@@ -44,13 +44,15 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
     data class TplState(
         val list: List<String> = emptyList(), val useInstalled: Boolean = true, val useRemote: Boolean = true,
         val close: Boolean = false, val url: String = TemplateStore.DEFAULT_URL, val msg: String? = null, val busy: Boolean = false,
-        val found: List<InstalledTemplate>? = null, val searching: Boolean = false, val searchMsg: String? = null
+        val found: List<InstalledTemplate>? = null, val searching: Boolean = false, val searchMsg: String? = null,
+        val rtp: String = ""
     )
     private val tprefs = app.getSharedPreferences("templates", 0)
     private val _tpl = MutableStateFlow(TplState(
         list = TemplateStore.list(app), useInstalled = tprefs.getBoolean("installed", true),
         useRemote = tprefs.getBoolean("remote", true), close = tprefs.getBoolean("close", false),
-        url = tprefs.getString("url", TemplateStore.DEFAULT_URL) ?: TemplateStore.DEFAULT_URL))
+        url = tprefs.getString("url", TemplateStore.DEFAULT_URL) ?: TemplateStore.DEFAULT_URL,
+        rtp = tprefs.getString("rtp_uri", null)?.let { Uri.parse(it).lastPathSegment ?: it } ?: ""))
     val tpl = _tpl.asStateFlow()
     fun setUseInstalled(v: Boolean) { tprefs.edit().putBoolean("installed", v).apply(); _tpl.update { it.copy(useInstalled = v) } }
     fun setUseRemote(v: Boolean) { tprefs.edit().putBoolean("remote", v).apply(); _tpl.update { it.copy(useRemote = v) } }
@@ -116,6 +118,26 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Carpeta RTP de RPG Maker (la que contiene Graphics y Audio); se copia a mkxp-z/RTP/ cuando un juego la necesita. */
+    fun setRtp(u: Uri) {
+        runCatching { getApplication<Application>().contentResolver.takePersistableUriPermission(u, 1) }
+        tprefs.edit().putString("rtp_uri", u.toString()).apply()
+        _tpl.update { it.copy(rtp = u.lastPathSegment ?: u.toString()) }
+    }
+    fun clearRtp() { tprefs.edit().remove("rtp_uri").apply(); _tpl.update { it.copy(rtp = "") } }
+
+    /** Abre el reproductor mkxp-z (com.hatkid.mkxpz) para jugar lo que dejó preparado RgssPrep. */
+    fun openEngine() {
+        val app = getApplication<Application>()
+        val i = app.packageManager.getLaunchIntentForPackage(RgssPrep.ENGINE_PKG)
+        if (i == null) {
+            _s.update { it.copy(error = "mkxp-z no está instalado (paquete ${RgssPrep.ENGINE_PKG}). Instala su APK y vuelve a intentarlo.") }
+            return
+        }
+        i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        app.startActivity(i)
+    }
+
     fun setTree(u: Uri) = _s.update { it.copy(treeUri = u, sourceIsApk = false, sourceIsZip = false) }
     fun setApk(u: Uri) = _s.update { it.copy(treeUri = u, sourceIsApk = true, sourceIsZip = false) }
     fun setZip(u: Uri) = _s.update { it.copy(treeUri = u, sourceIsApk = false, sourceIsZip = true) }
@@ -134,12 +156,13 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
             sourceIsApk = s.sourceIsApk, sourceIsZip = s.sourceIsZip, quality = s.quality, buttons = s.buttons)
         val req = PortWorker.request(Json.encodeToString(PortConfig.serializer(), cfg))
         wm.enqueue(req)
-        _s.update { it.copy(running = true, error = null, apk = null, pct = 0) }
+        _s.update { it.copy(running = true, error = null, apk = null, note = null, pct = 0) }
         viewModelScope.launch {
             wm.getWorkInfoByIdFlow(req.id).filterNotNull().collect { w ->
                 when (w.state) {
                     WorkInfo.State.RUNNING -> _s.update { it.copy(pct = w.progress.getInt(PortWorker.KEY_PCT, it.pct), msg = w.progress.getString(PortWorker.KEY_MSG) ?: it.msg) }
-                    WorkInfo.State.SUCCEEDED -> _s.update { it.copy(running = false, pct = 100, apk = File(w.outputData.getString(PortWorker.KEY_APK)!!)) }
+                    WorkInfo.State.SUCCEEDED -> _s.update { it.copy(running = false, pct = 100,
+                        apk = w.outputData.getString(PortWorker.KEY_APK)?.let { p -> File(p) }, note = w.outputData.getString(PortWorker.KEY_NOTE)) }
                     WorkInfo.State.FAILED -> _s.update { it.copy(running = false, error = w.outputData.getString(PortWorker.KEY_ERR)) }
                     else -> {}
                 }
