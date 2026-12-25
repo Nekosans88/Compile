@@ -1,39 +1,49 @@
 # UnityPort Android
 
-Reempaqueta builds de Unity en un APK firmado, directamente en el teléfono (API 24+; Unity en ARM64 y web también en 32 bits).
+Reempaqueta builds de Unity en un APK firmado, directamente en el teléfono (API 24+; Unity en ARM64 y web también en 32 bits). También empaqueta juegos web (RPG Maker MV/MZ, TyranoScript, HTML5, NW.js) y juegos de RPG Maker XP/VX/VX Ace con su propio motor incluido.
 
 > ⚠️ Úsalo solo con juegos de tu propiedad o con permiso del titular. Ver "Limitaciones".
 
 ## Flujo
 ```mermaid
 flowchart TD
-  A[Seleccionar carpeta del juego - SAF] --> B[Analizar: globalgamemanagers / level0]
-  B --> C{Mono o IL2CPP?}
-  C -->|Mono Assembly-CSharp.dll| D[Elegir plantilla Unity versión exacta]
-  C -->|IL2CPP global-metadata.dat| E{Build de PC?}
-  E -->|Sí| X[Error: GameAssembly x64 no corre en ARM64]
-  E -->|Android| D
-  D --> F[Convertir texturas a ASTC/ETC2 - JNI]
-  F --> G[Inyectar datos + overlay táctil + touch_layout.json]
-  G --> H[aapt2 link: AndroidManifest]
-  H --> I[zipalign -p 4]
-  I --> J[apksig v1+v2+v3]
-  J --> K[PackageInstaller]
+  A[Seleccionar juego: carpeta, ZIP o APK] --> B{¿Web? RPG Maker MV/MZ, Tyrano, HTML5, NW.js}
+  B -->|Sí| W[WebView + assets/www + overlay]
+  B -->|No| C{¿RPG Maker XP/VX/VX Ace?}
+  C -->|Sí| R[APK propio: motor mkxp-z incluido + juego + RTP + lanzador]
+  C -->|No| D{¿Es un APK de Unity?}
+  D -->|Sí| P[Reempaquetar: overlay táctil + optimizar assets del juego]
+  D -->|No| E[Analizar: globalgamemanagers / level0]
+  E -->|Mono Assembly-CSharp.dll| F[Elegir plantilla Unity versión exacta]
+  E -->|IL2CPP global-metadata.dat| X[Error: GameAssembly x64 no corre en ARM64]
+  F --> G[Reducir imágenes sueltas PNG/JPEG según calidad]
+  G --> H[Inyectar datos + overlay táctil + touch_layout.json]
+  H --> I[aapt2 link: AndroidManifest]
+  W --> J[zipalign -p 4]
+  R --> J
+  P --> J
+  I --> J
+  J --> K[apksig v1+v2+v3]
+  K --> L[PackageInstaller]
 ```
 
 ## Requisitos previos
-1. Binarios ARM64 de `aapt2` y `zipalign` (de Android SDK build-tools compilados para ARM64/Termux) → `app/src/main/jniLibs/arm64-v8a/libaapt2.so` y `libzipalign.so`.
-2. `android.jar` (plataforma 34) → `app/src/main/assets/android.jar`.
-3. Plantillas Unity: copia desde TU instalación de Unity (`PlaybackEngines/AndroidPlayer/Variations/<mono|il2cpp>/Release/Player`) comprimidas como `templates/<versión>-<mono|il2cpp>.zip`.
-4. Overlay (dex + .so) en `assets/overlay/` (no incluido).
-5. Para ASTC: añade astcenc en `cpp/third_party/`.
+Los assets que la app necesita al crear APKs se preparan solos al compilar (tarea de Gradle `prepareBundledAssets`):
+1. `android.jar` (plataforma 35) sale del Android SDK instalado.
+2. `overlay/overlay.dex` se compila desde `overlay/` con `javac` + `d8` (build-tools 34).
+3. **Motor mkxp-z Reworked** para RPG Maker XP/VX/VX Ace: se descarga de una release fijada (arm64-v8a y armeabi-v7a) y se verifica con SHA-256. Va dentro de la app (`assets/engine/`), así que los juegos RGSS **no dependen de que mkxp-z esté instalado**.
+
+Para Unity Mono hace falta una plantilla de la MISMA versión de Unity. La app la consigue de una app Unity instalada en el teléfono, de un APK importado o de una URL HTTPS propia (Plantillas). No redistribuyas las plantillas de Unity (licencia).
 
 ## Limitaciones reales
 - **IL2CPP de PC no es portable** (código nativo x86-64). Solo Mono (DLL gestionadas) o rebuild.
 - Los **shaders** de PC no se convierten; ver `docs/ERRORS.md`.
+- Las **texturas** no se convierten a ASTC/ETC2 (pendiente). Solo se reducen imágenes sueltas PNG/JPEG; ver `docs/ERRORS.md`.
 - Versiones de formato serializado distintas entre versiones de Unity: la plantilla debe coincidir exactamente.
 - Juegos con `data.unity3d` (UnityFS) requieren extraer antes (AssetsTools.NET).
+- **APKs divididos (splits)** no se soportan: elige un APK único.
+- **RPG Maker XP/VX/VX Ace**: si el juego usa el RTP, elige la carpeta RTP en Plantillas antes de crear el APK. mkxp-z es GPLv2+/GPLv3: si compartes el APK resultante, cumple esa licencia. El APK copia el juego a su almacenamiento interno en el primer arranque.
 - No redistribuyas las plantillas de Unity (licencia).
 
 ## Compilar
-Abre en Android Studio (Ladybug+) con NDK 27 → Run.
+Abre en Android Studio (Ladybug+) con NDK 27 → Run. Gradle descarga el motor mkxp-z con verificación SHA-256 y genera `android.jar` y `overlay/overlay.dex`. También puedes descargar el APK del workflow de GitHub Actions.

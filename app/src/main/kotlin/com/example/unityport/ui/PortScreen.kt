@@ -44,9 +44,16 @@ fun PortScreen(vm: PortViewModel) {
         u?.let { ctx.contentResolver.takePersistableUriPermission(it, 1); vm.setZip(it) } }
     val pickTpl = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> u?.let(vm::importTemplate) }
     val pickRtp = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { u -> u?.let(vm::setRtp) }
-    val pickEngine = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> u?.let(vm::importEngine) }
     val pickIcon = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { vm.setIcon(it) }
     val pickBg = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u -> u?.let(vm::setBackground) }
+    // La notificación de progreso del worker necesita permiso en Android 13+; se pide al iniciar, no al abrir la app.
+    val askNotif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { vm.start() }
+    val startPort: () -> Unit = {
+        val perm = android.Manifest.permission.POST_NOTIFICATIONS
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            ctx.checkSelfPermission(perm) != android.content.pm.PackageManager.PERMISSION_GRANTED) askNotif.launch(perm)
+        else vm.start()
+    }
 
     val bg by produceState<ImageBitmap?>(null, look.bgStamp) {
         value = if (look.bgStamp == 0L) null else withContext(Dispatchers.IO) { Background.load(ctx) }
@@ -143,19 +150,12 @@ fun PortScreen(vm: PortViewModel) {
                         Switch(tpl.close, vm::setClose); Spacer(Modifier.width(8.dp))
                         Text("Aceptar versión parecida (mismo año.minor); puede fallar", Modifier.weight(1f))
                     }
-                    Text("RPG Maker XP/VX/Ace (mkxp-z)")
+                    Text("RPG Maker XP/VX/VX Ace")
+                    Text("Se empaquetan con su propio motor mkxp-z incluido en la app: no hace falta instalar mkxp-z.")
                     Text("Carpeta RTP (con Graphics y Audio): " + if (tpl.rtp.isEmpty()) "ninguna" else tpl.rtp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { pickRtp.launch(null) }) { Text("Elegir carpeta RTP") }
                         OutlinedButton(onClick = vm::clearRtp, enabled = tpl.rtp.isNotEmpty()) { Text("Quitar") }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Switch(tpl.rgssApk, vm::setRgssApk); Spacer(Modifier.width(8.dp))
-                        Text("Crear un APK con mkxp-z (experimental). Apagado: solo preparar la carpeta", Modifier.weight(1f))
-                    }
-                    Text("Motor mkxp-z: " + tpl.engine)
-                    OutlinedButton(onClick = { pickEngine.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }) {
-                        Text("Importar APK de mkxp-z")
                     }
                 }
 
@@ -164,9 +164,31 @@ fun PortScreen(vm: PortViewModel) {
                     Button(onClick = { pickZip.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }) { Text("ZIP de juego PC (.zip)") }
                     Button(onClick = { pickApk.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }) { Text("APK de Android (Mono o IL2CPP)") }
                     s.treeUri?.let { Text((if (s.sourceIsApk) "APK: " else if (s.sourceIsZip) "ZIP: " else "Carpeta: ") + (it.lastPathSegment ?: it.toString())) }
-                    OutlinedTextField(s.name, vm::setName, label = { Text("Nombre") }, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(s.pkg, vm::setPkg, label = { Text("Paquete") }, modifier = Modifier.fillMaxWidth())
-                    OutlinedButton(onClick = { pickIcon.launch("image/*") }) { Text(if (s.iconUri == null) "Elegir icono" else "Icono ✓") }
+                    if (s.sourceIsApk) {
+                        // El APK reempaquetado conserva su manifiesto y sus recursos originales.
+                        OutlinedTextField("", {}, label = { Text("Nombre") }, enabled = false,
+                            placeholder = { Text("Nombre original del APK") },
+                            supportingText = { Text("El APK conserva su nombre original. No se puede cambiar en este modo.") },
+                            modifier = Modifier.fillMaxWidth())
+                    } else {
+                        OutlinedTextField(s.name, vm::setName, label = { Text("Nombre") }, modifier = Modifier.fillMaxWidth())
+                    }
+                    if (s.sourceIsApk) {
+                        // El APK reempaquetado conserva el paquete de su manifiesto original.
+                        val pkgHint = when {
+                            s.apkPkgError -> "No se pudo leer el paquete del APK. Se conservará el original."
+                            s.apkPkg.isEmpty() -> "Leyendo el paquete real del APK…"
+                            else -> "Paquete real del APK. No se puede cambiar en este modo."
+                        }
+                        OutlinedTextField(s.apkPkg, {}, label = { Text("Paquete") }, enabled = false,
+                            supportingText = { Text(pkgHint) }, modifier = Modifier.fillMaxWidth())
+                    } else {
+                        OutlinedTextField(s.pkg, vm::setPkg, label = { Text("Paquete") }, modifier = Modifier.fillMaxWidth())
+                    }
+                    OutlinedButton(onClick = { pickIcon.launch("image/*") }, enabled = !s.sourceIsApk) {
+                        Text(if (s.sourceIsApk) "Icono original del APK" else if (s.iconUri == null) "Elegir icono" else "Icono ✓")
+                    }
+                    if (s.sourceIsApk) Text("El APK conserva su icono original. No se puede cambiar en este modo.")
                     Text("Calidad gráfica")
                     SingleChoiceSegmentedButtonRow {
                         Quality.entries.forEachIndexed { i, q -> SegmentedButton(s.quality == q, { vm.setQuality(q) }, SegmentedButtonDefaults.itemShape(i, Quality.entries.size)) { Text(q.name) } }
@@ -176,8 +198,7 @@ fun PortScreen(vm: PortViewModel) {
                     if (s.running) { LinearProgressIndicator(progress = { s.pct / 100f }, Modifier.fillMaxWidth()); Text("${s.pct}% · ${s.msg}") }
                     s.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     s.note?.let { Text(it) }
-                    if (s.note != null && s.apk == null) Button(onClick = vm::openEngine, modifier = Modifier.fillMaxWidth()) { Text("Abrir mkxp-z") }
-                    Button(onClick = vm::start, enabled = !s.running, modifier = Modifier.fillMaxWidth()) { Text("Crear APK") }
+                    Button(onClick = startPort, enabled = !s.running, modifier = Modifier.fillMaxWidth()) { Text("Crear APK") }
                     if (s.apk != null) Button(onClick = vm::install, modifier = Modifier.fillMaxWidth()) { Text("Instalar") }
                 }
                 Spacer(Modifier.height(16.dp))

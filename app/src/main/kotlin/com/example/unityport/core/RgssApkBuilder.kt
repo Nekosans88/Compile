@@ -5,6 +5,7 @@ import android.net.Uri
 import org.json.JSONObject
 import java.io.File
 import java.io.InputStream
+import java.security.MessageDigest
 import java.util.zip.CRC32
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
@@ -12,10 +13,12 @@ import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 /**
- * RPG Maker XP/VX/VX Ace -> APK propio. Toma el APK del motor mkxp-z como plantilla (importado o instalado),
- * le cambia el package, la etiqueta y la actividad de arranque, y le añade el juego (assets/game), el RTP
+ * RPG Maker XP/VX/VX Ace -> APK propio, sin depender de la app mkxp-z instalada.
+ * El motor mkxp-z Reworked va incluido en UnityPort (assets/engine/<abi>).
+ * Se le cambia el package, la etiqueta y la actividad de arranque, y se le añade el juego (assets/game), el RTP
  * (assets/rtp) y un lanzador que en el primer arranque copia todo a la carpeta privada y abre el motor.
- * mkxp-z es GPLv2+: si compartes el APK resultante, debes cumplir esa licencia.
+ * La versión del juego es un hash de su contenido: volver a crear el APK con los mismos archivos no recopia nada.
+ * mkxp-z es GPLv2+/GPLv3: si compartes el APK resultante, debes cumplir esa licencia.
  */
 class RgssApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
     /** Avisos para el usuario (por ejemplo, RTP ausente). */
@@ -23,25 +26,29 @@ class RgssApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
         private set
 
     companion object {
-        const val ENGINE_PKG = "com.hatkid.mkxpz"
         const val ENGINE_LAUNCHER = "com.hatkid.mkxpz.launcher.LauncherActivity"
         const val NEW_LAUNCHER = "com.unityport.overlay.RgssLauncherActivity"
+        /** Motores incluidos en la app, por ABI (assets/engine). */
+        private val BUNDLED = mapOf("arm64-v8a" to "mkxpz-arm64.apk", "armeabi-v7a" to "mkxpz-v7a.apk")
 
-        fun importedEngine(ctx: Context) = File(ctx.filesDir, "engines/mkxpz.apk")
-
-        /** APK del motor: el importado a mano o, si no existe, el de la app instalada. */
-        fun findEngine(ctx: Context): File? {
-            val imported = importedEngine(ctx)
-            if (imported.exists()) return imported
-            return try {
-                File(ctx.packageManager.getApplicationInfo(ENGINE_PKG, 0).sourceDir).takeIf { it.exists() }
-            } catch (e: Exception) { null }
+        private fun bundledAsset(ctx: Context): String? {
+            val name = BUNDLED[Abi.primary] ?: return null
+            val list = runCatching { ctx.assets.list("engine") }.getOrNull() ?: return null
+            return if (list.contains(name)) name else null
         }
 
-        fun describeEngine(ctx: Context): String = when {
-            importedEngine(ctx).exists() -> "importado"
-            findEngine(ctx) != null -> "app instalada"
-            else -> "no encontrado"
+        /** APK del motor incluido en la app; se extrae a la carpeta interna una sola vez. */
+        fun findEngine(ctx: Context): File? {
+            val name = bundledAsset(ctx) ?: return null
+            val out = File(ctx.filesDir, "engines/$name")
+            if (out.exists() && out.length() > 0) return out
+            return try {
+                out.parentFile?.mkdirs()
+                val tmp = File(out.path + ".part")
+                ctx.assets.open("engine/$name").use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
+                if (!tmp.renameTo(out)) { tmp.copyTo(out, overwrite = true); tmp.delete() }
+                out
+            } catch (e: Exception) { null }
         }
 
         /** ¿Es un APK de mkxp-z Reworked con las librerías del motor? */
@@ -61,7 +68,8 @@ class RgssApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
 
     fun build(progress: (Int, String) -> Unit): File {
         val engine = findEngine(ctx) ?: error(
-            "No se encontró el motor mkxp-z. Instala mkxp-z (${ENGINE_PKG}) o importa su APK en Plantillas.")
+            "El motor mkxp-z no está incluido en esta compilación de UnityPort. " +
+                "Usa el APK que genera GitHub Actions.")
         require(validate(engine)) { "El APK del motor no es válido (falta libmkxp-z.so)." }
         require(Tools.runnable(ctx, "libzipalign.so")) {
             "Falta zipalign para esta arquitectura (${Abi.primary}); sin él Android rechaza el APK (resources.arsc)."
@@ -70,6 +78,11 @@ class RgssApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
         val work = File(ctx.filesDir, "work_rgss").apply { deleteRecursively(); mkdirs() }
         val prep = RgssPrep(ctx, cfg)
         val unsigned = File(work, "unsigned.apk")
+        val digest = MessageDigest.getInstance("SHA-256")
+        fun mark(rel: String, size: Long) {
+            digest.update(rel.toByteArray(Charsets.UTF_8)); digest.update(0)
+            digest.update(size.toString().toByteArray(Charsets.UTF_8)); digest.update('\n'.code.toByte())
+        }
 
         ZipFile(engine).use { ez ->
             progress(6, "Adaptando el manifiesto del motor")
@@ -94,7 +107,7 @@ class RgssApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
                 writeBytes(out, "resources.arsc", arsc, stored = true)
 
                 require(ctx.assets.list("overlay")?.contains("overlay.dex") == true) {
-                    "El lanzador no está en esta compilación de la app (revisa el paso \"Compilar overlay\" en Actions)."
+                    "El lanzador no está en esta compilación de la app (vuelve a compilarla con Gradle)."
                 }
                 out.putNextEntry(ZipEntry(nextDexName(names)))
                 ctx.assets.open("overlay/overlay.dex").use { it.copyTo(out) }
@@ -112,7 +125,11 @@ class RgssApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
                         val b = open().use { it.readBytes() }
                         ini = String(b, Charsets.ISO_8859_1)
                         writeBytes(out, path, b, stored = false)
-                    } else writeEntry(out, path, rel, open)
+                        mark("g/$rel", b.size.toLong())
+                    } else {
+                        val size = writeEntry(out, path, rel, open)
+                        mark("g/$rel", size)
+                    }
                     tick(rel, progress)
                 }
                 check(total > 0) { "No se encontró un juego de RPG Maker XP/VX/Ace en lo elegido." }
@@ -124,19 +141,25 @@ class RgssApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
                     var n = 0
                     if (saved != null) {
                         progress(70, "Copiando el RTP $rtp")
-                        n = try { prep.forEachRtpFile(Uri.parse(saved), rtp) { rel, open -> writeEntry(out, "assets/rtp/$rtp/$rel", rel, open); tick(rel, progress) } }
-                            catch (e: Exception) { 0 }
+                        n = try {
+                            prep.forEachRtpFile(Uri.parse(saved), rtp) { rel, open ->
+                                val size = writeEntry(out, "assets/rtp/$rtp/$rel", rel, open)
+                                mark("r/$rtp/$rel", size)
+                                tick(rel, progress)
+                            }
+                        } catch (e: Exception) { 0 }
                     }
                     if (n > 0) rtpIncluded = rtp
                     else warning = "El juego usa el RTP \"$rtp\" y el APK se creó SIN él: fallará con errores de archivos que faltan " +
                         "(por ejemplo Graphics/Titles2/...). Elige la carpeta RTP en Plantillas y vuelve a crear el APK."
                 }
 
+                val version = digest.digest().joinToString("") { "%02x".format(it) }.take(16)
                 val meta = JSONObject()
                     .put("id", pkg.substringAfterLast('.'))
                     .put("title", cfg.appName)
                     .put("rtp", rtpIncluded)
-                    .put("version", System.currentTimeMillis().toString())
+                    .put("version", version)
                 writeBytes(out, "assets/unityport_rgss.json", meta.toString().toByteArray(), stored = false)
             }
         }
@@ -181,12 +204,18 @@ class RgssApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
         out.putNextEntry(e); out.write(bytes); out.closeEntry()
     }
 
-    /** Medios y archivos .rgss*a ya vienen comprimidos: se guardan tal cual (dos pasadas: CRC y copia). */
-    private fun writeEntry(out: ZipOutputStream, path: String, rel: String, open: () -> InputStream) {
+    /** Medios y archivos .rgss*a ya vienen comprimidos: se guardan tal cual (dos pasadas: CRC y copia). Devuelve el tamaño. */
+    private fun writeEntry(out: ZipOutputStream, path: String, rel: String, open: () -> InputStream): Long {
         val ext = rel.substringAfterLast('.', "").lowercase()
         if (ext !in storeExt) {
-            out.putNextEntry(ZipEntry(path)); open().use { it.copyTo(out) }; out.closeEntry()
-            return
+            out.putNextEntry(ZipEntry(path))
+            var size = 0L
+            open().use { ins ->
+                val buf = ByteArray(1 shl 16)
+                while (true) { val n = ins.read(buf); if (n < 0) break; out.write(buf, 0, n); size += n }
+            }
+            out.closeEntry()
+            return size
         }
         val crc = CRC32()
         var size = 0L
@@ -197,6 +226,7 @@ class RgssApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
         val e = ZipEntry(path)
         e.method = ZipEntry.STORED; e.size = size; e.compressedSize = size; e.crc = crc.value
         out.putNextEntry(e); open().use { it.copyTo(out) }; out.closeEntry()
+        return size
     }
 
     private fun run(cmd: List<String>) {

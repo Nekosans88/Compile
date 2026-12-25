@@ -11,10 +11,28 @@ import java.util.zip.*
  * Reempaqueta un APK Unity de Android (Mono o IL2CPP) sin tocar su runtime:
  * conserva libunity.so / libil2cpp.so / metadata, quita la firma vieja, añade el layout táctil
  * y el overlay, alinea y firma de nuevo.
- * Limitación: el AndroidManifest binario se conserva, así que el package NO cambia.
- * Si el original está instalado con otra firma, hay que desinstalarlo antes.
+ * Limitación: el AndroidManifest binario se conserva, así que el package NO cambia (el APK se guarda
+ * con el nombre del package real, leído del manifiesto). Si el original está instalado con otra firma,
+ * hay que desinstalarlo antes.
  */
 class ApkRepacker(private val ctx: Context, private val cfg: PortConfig) {
+    companion object {
+        /** Package real del APK elegido, leído de su AndroidManifest sin copiarlo a disco. */
+        fun packageOf(ctx: Context, uri: Uri): String? {
+            val input = ctx.contentResolver.openInputStream(uri) ?: return null
+            input.use { raw ->
+                ZipInputStream(raw.buffered(1 shl 16)).use { z ->
+                    while (true) {
+                        val e = z.nextEntry ?: return null
+                        if (e.name == "AndroidManifest.xml") {
+                            return AxmlEditor.parse(z.readBytes()).getPackage()?.takeIf { it.isNotBlank() }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private val nativeDir get() = File(ctx.applicationInfo.nativeLibraryDir)
 
     fun build(progress: (Int, String) -> Unit): File {
@@ -26,12 +44,19 @@ class ApkRepacker(private val ctx: Context, private val cfg: PortConfig) {
         progress(30, "Reempaquetando")
         val unsigned = File(work, "unsigned.apk")
         val layout = Json.encodeToString(ListSerializer(TouchButton.serializer()), cfg.buttons).toByteArray()
+        // El package real es el del manifiesto original; el campo de la interfaz no lo cambia.
+        var outPkg = cfg.packageName
         ZipOutputStream(unsigned.outputStream().buffered(1 shl 16)).use { out ->
             ZipFile(src).use { z ->
+                z.getEntry("AndroidManifest.xml")?.let { e ->
+                    outPkg = runCatching { AxmlEditor.parse(z.getInputStream(e).use { it.readBytes() }).getPackage() }
+                        .getOrNull()?.takeIf { it.isNotBlank() } ?: outPkg
+                }
                 z.entries().asSequence()
                     .filter { !it.name.startsWith("META-INF/") && it.name != "assets/touch_layout.json" }
                     .forEach { e ->
-                        if (cfg.quality != Quality.HIGH && ImageOptimizer.isImage(e.name) &&
+                        // Solo assets del juego: res/ (iconos, nine-patch...) y resources.arsc no se tocan.
+                        if (cfg.quality != Quality.HIGH && e.name.startsWith("assets/") && ImageOptimizer.isImage(e.name) &&
                             e.size in 1..(24 * 1024 * 1024)) {
                             val raw = z.getInputStream(e).use { it.readBytes() }
                             val opt = ImageOptimizer.optimize(raw, e.name, cfg.quality)
@@ -63,7 +88,7 @@ class ApkRepacker(private val ctx: Context, private val cfg: PortConfig) {
         run(listOf(File(nativeDir, "libzipalign.so").path, "-p", "-f", "4", unsigned.path, aligned.path))
 
         progress(85, "Firmando (v1+v2+v3)")
-        val signed = File(ctx.filesDir, "out/${cfg.packageName}.apk").apply { parentFile!!.mkdirs() }
+        val signed = File(ctx.filesDir, "out/$outPkg.apk").apply { parentFile!!.mkdirs() }
         ApkSigning.sign(aligned, signed)
         progress(100, "APK listo")
         return signed

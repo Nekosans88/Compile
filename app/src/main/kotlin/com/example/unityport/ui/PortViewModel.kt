@@ -18,7 +18,8 @@ data class UiState(
     val treeUri: Uri? = null, val pkg: String = "com.port.mygame", val name: String = "My Game",
     val iconUri: Uri? = null, val quality: Quality = Quality.MEDIUM,
     val buttons: List<TouchButton> = PortConfig("", "", "").buttons,
-    val sourceIsApk: Boolean = false, val sourceIsZip: Boolean = false, val running: Boolean = false, val pct: Int = 0, val msg: String = "", val error: String? = null, val apk: File? = null, val note: String? = null
+    val sourceIsApk: Boolean = false, val sourceIsZip: Boolean = false, val running: Boolean = false, val pct: Int = 0, val msg: String = "", val error: String? = null, val apk: File? = null, val note: String? = null,
+    val apkPkg: String = "", val apkPkgError: Boolean = false
 )
 
 /** mode: 0 sistema, 1 oscuro, 2 claro. bgStamp = 0 si no hay fondo. */
@@ -45,15 +46,14 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
         val list: List<String> = emptyList(), val useInstalled: Boolean = true, val useRemote: Boolean = true,
         val close: Boolean = false, val url: String = TemplateStore.DEFAULT_URL, val msg: String? = null, val busy: Boolean = false,
         val found: List<InstalledTemplate>? = null, val searching: Boolean = false, val searchMsg: String? = null,
-        val rtp: String = "", val rgssApk: Boolean = true, val engine: String = ""
+        val rtp: String = ""
     )
     private val tprefs = app.getSharedPreferences("templates", 0)
     private val _tpl = MutableStateFlow(TplState(
         list = TemplateStore.list(app), useInstalled = tprefs.getBoolean("installed", true),
         useRemote = tprefs.getBoolean("remote", true), close = tprefs.getBoolean("close", false),
         url = tprefs.getString("url", TemplateStore.DEFAULT_URL) ?: TemplateStore.DEFAULT_URL,
-        rtp = tprefs.getString("rtp_uri", null)?.let { Uri.parse(it).lastPathSegment ?: it } ?: "",
-        rgssApk = tprefs.getBoolean("rgss_apk", true), engine = RgssApkBuilder.describeEngine(app)))
+        rtp = tprefs.getString("rtp_uri", null)?.let { Uri.parse(it).lastPathSegment ?: it } ?: ""))
     val tpl = _tpl.asStateFlow()
     fun setUseInstalled(v: Boolean) { tprefs.edit().putBoolean("installed", v).apply(); _tpl.update { it.copy(useInstalled = v) } }
     fun setUseRemote(v: Boolean) { tprefs.edit().putBoolean("remote", v).apply(); _tpl.update { it.copy(useRemote = v) } }
@@ -119,46 +119,22 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Carpeta RTP de RPG Maker (la que contiene Graphics y Audio); se copia a mkxp-z/RTP/ cuando un juego la necesita. */
+    /** Carpeta RTP de RPG Maker (la que contiene Graphics y Audio); se incluye en el APK de los juegos RGSS que la usan. */
     fun setRtp(u: Uri) {
         runCatching { getApplication<Application>().contentResolver.takePersistableUriPermission(u, 1) }
         tprefs.edit().putString("rtp_uri", u.toString()).apply()
         _tpl.update { it.copy(rtp = u.lastPathSegment ?: u.toString()) }
     }
-    fun setRgssApk(v: Boolean) { tprefs.edit().putBoolean("rgss_apk", v).apply(); _tpl.update { it.copy(rgssApk = v) } }
-
-    /** APK de mkxp-z (Reworked) usado como motor para crear APK de RPG Maker XP/VX/Ace. */
-    fun importEngine(u: Uri) {
-        val app = getApplication<Application>()
-        _tpl.update { it.copy(engine = "importando…") }
-        viewModelScope.launch(Dispatchers.IO) {
-            val dst = RgssApkBuilder.importedEngine(app)
-            dst.parentFile?.mkdirs()
-            val ok = runCatching {
-                app.contentResolver.openInputStream(u)!!.use { i -> dst.outputStream().use { i.copyTo(it) } }
-                RgssApkBuilder.validate(dst)
-            }.getOrDefault(false)
-            if (!ok) dst.delete()
-            _tpl.update { it.copy(engine = if (ok) RgssApkBuilder.describeEngine(app) else "APK no válido (¿es mkxp-z Reworked?)") }
-        }
-    }
-
     fun clearRtp() { tprefs.edit().remove("rtp_uri").apply(); _tpl.update { it.copy(rtp = "") } }
 
-    /** Abre el reproductor mkxp-z (com.hatkid.mkxpz) para jugar lo que dejó preparado RgssPrep. */
-    fun openEngine() {
-        val app = getApplication<Application>()
-        val i = app.packageManager.getLaunchIntentForPackage(RgssPrep.ENGINE_PKG)
-        if (i == null) {
-            _s.update { it.copy(error = "mkxp-z no está instalado (paquete ${RgssPrep.ENGINE_PKG}). Instala su APK y vuelve a intentarlo.") }
-            return
-        }
-        i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-        app.startActivity(i)
-    }
-
     fun setTree(u: Uri) = _s.update { it.copy(treeUri = u, sourceIsApk = false, sourceIsZip = false) }
-    fun setApk(u: Uri) = _s.update { it.copy(treeUri = u, sourceIsApk = true, sourceIsZip = false) }
+    fun setApk(u: Uri) {
+        _s.update { it.copy(treeUri = u, sourceIsApk = true, sourceIsZip = false, apkPkg = "", apkPkgError = false) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val pkg = runCatching { ApkRepacker.packageOf(getApplication<Application>(), u) }.getOrNull()
+            _s.update { if (it.treeUri == u) it.copy(apkPkg = pkg.orEmpty(), apkPkgError = pkg.isNullOrBlank()) else it }
+        }
+    }
     fun setZip(u: Uri) = _s.update { it.copy(treeUri = u, sourceIsApk = false, sourceIsZip = true) }
     fun setPkg(v: String) = _s.update { it.copy(pkg = v) }
     fun setName(v: String) = _s.update { it.copy(name = v) }
@@ -169,9 +145,13 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
 
     fun start() {
         val s = _s.value
-        val validPkg = Regex("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$").matches(s.pkg)
-        if (s.treeUri == null || !validPkg) { _s.update { it.copy(error = "Carpeta o paquete inválido") }; return }
-        val cfg = PortConfig(gameTreeUri = s.treeUri.toString(), packageName = s.pkg, appName = s.name, iconUri = s.iconUri?.toString(),
+        if (s.treeUri == null) { _s.update { it.copy(error = "Elegí primero el juego (carpeta, ZIP o APK)") }; return }
+        // El modo APK conserva el paquete original; solo se valida el paquete escrito en los demás modos.
+        if (!s.sourceIsApk && !Regex("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$").matches(s.pkg)) {
+            _s.update { it.copy(error = "Paquete inválido (por ejemplo: com.port.mygame)") }; return
+        }
+        val pkg = if (s.sourceIsApk) s.apkPkg.ifBlank { s.pkg } else s.pkg
+        val cfg = PortConfig(gameTreeUri = s.treeUri.toString(), packageName = pkg, appName = s.name, iconUri = s.iconUri?.toString(),
             sourceIsApk = s.sourceIsApk, sourceIsZip = s.sourceIsZip, quality = s.quality, buttons = s.buttons)
         val req = PortWorker.request(Json.encodeToString(PortConfig.serializer(), cfg))
         wm.enqueue(req)
@@ -188,5 +168,9 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
-    fun install() = _s.value.apk?.let { ApkInstaller.install(getApplication(), it) }
+    fun install() {
+        val apk = _s.value.apk ?: return
+        if (!ApkInstaller.install(getApplication(), apk))
+            _s.update { it.copy(note = "Activa \u00abInstalar apps desconocidas\u00bb para UnityPort y pulsa Instalar otra vez.") }
+    }
 }

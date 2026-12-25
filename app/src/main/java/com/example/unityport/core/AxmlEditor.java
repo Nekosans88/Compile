@@ -188,10 +188,10 @@ public final class AxmlEditor {
         throw new IllegalStateException("Sin espacio de nombres android");
     }
 
-    /** Índice del nombre de atributo android:<name> (los que tienen resource id están al inicio del pool). */
-    private int attrName(String name, int resId) {
+    /** Índice del nombre de atributo android:<name> (los que tienen resource id están al inicio del pool), o -1. */
+    private int attrNameOrNull(String name, int resId) {
         for (int i = 0; i < resIds.length; i++) if (resIds[i] == resId && name.equals(strings.get(i))) return i;
-        throw new IllegalStateException("El manifiesto no usa el atributo " + name);
+        return -1;
     }
 
     private Attr find(Node el, String name, boolean android) {
@@ -239,7 +239,7 @@ public final class AxmlEditor {
     }
 
     /** Nombres de clase (activity, service, receiver, provider...) que NO se deben renombrar. */
-    public Set<String> classNames() {
+    private Set<String> classNames() {
         Set<String> keep = new HashSet<>();
         for (String el : new String[]{"application", "activity", "activity-alias", "service", "receiver", "provider"})
             for (int i : elements(el)) {
@@ -267,15 +267,21 @@ public final class AxmlEditor {
     public void setApplicationLabel(String label) {
         Node app = nodes.get(elements("application").get(0));
         Attr a = find(app, "label", true);
-        if (a == null) throw new IllegalStateException("application sin label");
+        if (a == null) {
+            int n = attrNameOrNull("label", 0x01010001);
+            if (n < 0) return; // el manifiesto no declara android:label: se deja como está
+            a = new Attr(); a.ns = androidUri(); a.name = n;
+            app.attrs.add(a);
+        }
         setString(a, label);
     }
 
     /** Quita de la actividad dada los intent-filter que contengan una categoría LAUNCHER. */
     public int removeLauncherFilters(String activityClass) {
         int removed = 0;
-        for (int a = elements("activity").size() - 1; a >= 0; a--) {
-            int start = elements("activity").get(a);
+        List<Integer> acts = elements("activity");
+        for (int a = acts.size() - 1; a >= 0; a--) {
+            int start = acts.get(a);
             if (!activityClass.equals(attrString(nodes.get(start), "name", true))) continue;
             int end = endOf(start);
             for (int i = end - 1; i > start; i--) {
@@ -306,26 +312,35 @@ public final class AxmlEditor {
         e.type = 0x0103; e.line = start.line; e.ns = -1; e.name = start.name;
         return e;
     }
-    private Attr strAttr(String name, int resId, String value) {
-        Attr a = new Attr(); a.ns = androidUri(); a.name = attrName(name, resId);
+    private Attr stringAttr(int nameIdx, String value) {
+        Attr a = new Attr(); a.ns = androidUri(); a.name = nameIdx;
         setString(a, value); return a;
     }
+    private Attr boolAttr(int nameIdx, boolean value) {
+        Attr a = new Attr(); a.ns = androidUri(); a.name = nameIdx;
+        a.raw = -1; a.type = T_BOOL; a.data = value ? -1 : 0; return a;
+    }
 
-    /** Añade, al principio de <application>, una actividad exportada con MAIN/LAUNCHER. */
+    /**
+     * Añade, al principio de <application>, una actividad exportada con MAIN/LAUNCHER.
+     * Si el manifiesto original no declara android:exported (targetSdk antiguo), se omite ese atributo.
+     */
     public void addLauncherActivity(String className, String label) {
         int app = elements("application").get(0);
         int line = nodes.get(app).line;
+        int nameId = attrNameOrNull("name", 0x01010003);
+        if (nameId < 0) throw new IllegalStateException("El manifiesto no declara android:name");
+        int labelId = attrNameOrNull("label", 0x01010001);
+        int exportedId = attrNameOrNull("exported", 0x01010010);
         Node act = element("activity", line);
-        act.attrs.add(strAttr("label", 0x01010001, label));
-        act.attrs.add(strAttr("name", 0x01010003, className));
-        Attr exp = new Attr(); exp.ns = androidUri(); exp.name = attrName("exported", 0x01010010);
-        exp.raw = -1; exp.type = T_BOOL; exp.data = -1;
-        act.attrs.add(exp);
+        if (labelId >= 0) act.attrs.add(stringAttr(labelId, label));
+        act.attrs.add(stringAttr(nameId, className));
+        if (exportedId >= 0) act.attrs.add(boolAttr(exportedId, true));
         Node filter = element("intent-filter", line);
         Node action = element("action", line);
-        action.attrs.add(strAttr("name", 0x01010003, "android.intent.action.MAIN"));
+        action.attrs.add(stringAttr(nameId, "android.intent.action.MAIN"));
         Node cat = element("category", line);
-        cat.attrs.add(strAttr("name", 0x01010003, "android.intent.category.LAUNCHER"));
+        cat.attrs.add(stringAttr(nameId, "android.intent.category.LAUNCHER"));
         List<Node> block = new ArrayList<>();
         block.add(act); block.add(filter); block.add(action); block.add(endOfElement(action));
         block.add(cat); block.add(endOfElement(cat)); block.add(endOfElement(filter)); block.add(endOfElement(act));

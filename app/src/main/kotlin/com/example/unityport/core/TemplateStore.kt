@@ -1,6 +1,7 @@
 package com.example.unityport.core
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import java.io.File
 import java.net.HttpURLConnection
@@ -99,12 +100,20 @@ object TemplateStore {
         } finally { tmp.delete() }
     }
 
-    /** Lista las apps Unity instaladas cuyo runtime sirve para el juego: misma versión exacta (o parecida si close). */
+    /**
+     * Lista las apps Unity instaladas (con actividad de lanzador) cuyo runtime sirve para el juego:
+     * misma versión exacta (o parecida si close). No necesita QUERY_ALL_PACKAGES.
+     */
     fun findInstalled(ctx: Context, want: UnityInfo, close: Boolean): List<InstalledTemplate> {
         val pm = ctx.packageManager
         val out = ArrayList<InstalledTemplate>()
-        for (ai in pm.getInstalledApplications(0)) {
-            if (ai.packageName == ctx.packageName) continue
+        val seen = HashSet<String>()
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        @Suppress("DEPRECATION")
+        val resolved = pm.queryIntentActivities(launcher, 0)
+        for (ri in resolved) {
+            val ai = ri.activityInfo?.applicationInfo ?: continue
+            if (ai.packageName == ctx.packageName || !seen.add(ai.packageName)) continue
             val base = File(ai.sourceDir)
             val hasUnity = try {
                 ZipFile(base).use { z -> z.getEntry("assets/bin/Data/data.unity3d") != null || z.getEntry("assets/bin/Data/globalgamemanagers") != null }
@@ -133,22 +142,30 @@ object TemplateStore {
         return info
     }
 
+    private const val MAX_TEMPLATE_BYTES = 512L * 1024 * 1024
+
     private fun download(ctx: Context, baseUrl: String, want: UnityInfo, close: Boolean, progress: (Int, String) -> Unit): Boolean {
         val name = "${want.unityVersion}-${want.backend.name.lowercase()}.zip"
         val tmp = File(ctx.cacheDir, "$name.part")
         return try {
-            val c = URL(baseUrl.trimEnd('/') + "/" + name).openConnection() as HttpURLConnection
+            val url = URL(baseUrl.trimEnd('/') + "/" + name)
+            if (!url.protocol.equals("https", true)) return false // solo HTTPS: la plantilla trae código nativo
+            val c = url.openConnection() as HttpURLConnection
             c.connectTimeout = 15000; c.readTimeout = 30000; c.instanceFollowRedirects = true
-            if (c.responseCode !in 200..299) return false
-            val total = c.contentLengthLong
-            var done = 0L
-            c.inputStream.use { i -> tmp.outputStream().use { o ->
-                val buf = ByteArray(1 shl 16); var n: Int
-                while (i.read(buf).also { n = it } > 0) {
-                    o.write(buf, 0, n); done += n
-                    if (total > 0) progress(10 + (done * 20 / total).toInt(), "Descargando plantilla ${done / 1048576} MB")
-                }
-            } }
+            try {
+                if (c.responseCode !in 200..299) return false
+                val total = c.contentLengthLong
+                if (total > MAX_TEMPLATE_BYTES) return false
+                var done = 0L
+                c.inputStream.use { i -> tmp.outputStream().use { o ->
+                    val buf = ByteArray(1 shl 16); var n: Int
+                    while (i.read(buf).also { n = it } > 0) {
+                        o.write(buf, 0, n); done += n
+                        if (done > MAX_TEMPLATE_BYTES) error("Plantilla demasiado grande")
+                        if (total > 0) progress(10 + (done * 20 / total).toInt(), "Descargando plantilla ${done / 1048576} MB")
+                    }
+                } }
+            } finally { c.disconnect() }
             val info = inspect(ctx, tmp)
             val ok = info != null && info.backend == want.backend &&
                 (info.version == want.unityVersion || (close && isClose(info.version, want.unityVersion)))

@@ -35,7 +35,15 @@ class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
         private set
 
     /** Devuelve el tipo de juego web, o null si no lo es (entonces se prueba el flujo Unity). */
-    fun probe(): WebKind? = if (cfg.sourceIsZip) probeZip() else probeFolder()
+    fun probe(): WebKind? = try {
+        if (cfg.sourceIsZip) probeZip() else probeFolder()
+    } catch (e: Exception) {
+        // Un ZIP dañado o ilegible no corta el trabajo: se devuelve null y se prueba el camino Unity.
+        runCatching { archive?.close() }
+        archive = null
+        zipCopy.delete(); nwCopy.delete()
+        null
+    }
 
     fun release() {
         runCatching { archive?.close() }
@@ -88,6 +96,7 @@ class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
         val a = JavaZipArchive(ZipFile(zipCopy))
         if (setupArchive(a)) return kind
         a.close()
+        zipCopy.delete()
         return null
     }
 
@@ -145,6 +154,7 @@ class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
             if (setupArchive(a)) return kind
             a.close()
         }
+        nwCopy.delete()
         return null
     }
 
@@ -194,7 +204,7 @@ class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
     fun build(progress: (Int, String) -> Unit): File {
         try {
             require(ctx.assets.list("overlay")?.contains("overlay.dex") == true) {
-                "El módulo de ejecución web no está en esta compilación de la app (revisa el paso \"Compilar overlay\" en Actions)."
+                "El módulo de ejecución web no está en esta compilación de la app (vuelve a compilarla con Gradle)."
             }
             val pkg = cfg.packageName
             val buttons = if (cfg.buttons == Presets.UNITY) (if (kind == WebKind.TYRANO) Presets.NOVEL else Presets.RPG) else cfg.buttons

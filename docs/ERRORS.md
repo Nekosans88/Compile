@@ -14,7 +14,10 @@ Opciones reales:
 ## 2. Memoria en gama media
 - `MemoryGuard.recommend()` usa `isLowRamDevice` y baja a LOW automáticamente (<4 GB).
 - LOW real: imágenes sueltas PNG/JPEG a 1024 px (JPEG 75), escala de render Unity 0.75, WebView ligero con renderizador canvas y límite de 30 FPS.
-- ASTC 8x8/6x6 sigue pendiente: requiere integrar `astcenc` en JNI (`unity_probe.cpp`).
+- **Texturas ASTC/ETC2: no implementado.** `ImageOptimizer` solo reduce imágenes sueltas PNG/JPEG (por ejemplo en
+  `assets/bin/Data` o en APKs de Unity). Las texturas dentro de `resources.assets`/`sharedassets*` no se tocan porque
+  haría falta parsear el SerializedFile y comprimir con `astcenc` (no incluido). La calidad LOW/MEDIUM reduce tamaño y RAM
+  de esas imágenes y la resolución de render; no convierte texturas a ASTC.
 - Procesar texturas en streaming (una a la vez) y liberar buffers; nunca cargar `resources.assets` completo (usar `FileChannel.map` por rangos).
 - El overlay captura `onTrimMemory` y baja la resolución de render en caliente; el visor web libera caché y memoria.
 
@@ -22,3 +25,5 @@ Opciones reales:
 - `Permission denied` al ejecutar aapt2: el binario debe ir como `lib*.so` en `jniLibs/arm64-v8a` + `useLegacyPackaging = true`.
 - `INSTALL_FAILED_...`: revisar alineación 4 KB (zipalign -p) y que los .so estén STORED.
 - Android 15: compilar tus .so con `max-page-size=16384`.
+- Sin `aapt2`/`zipalign` para la ABI (32 bits): los juegos web usan un manifiesto AXML propio y no necesitan esos
+  binarios; los juegos de Unity y RGSS sí los necesitan.

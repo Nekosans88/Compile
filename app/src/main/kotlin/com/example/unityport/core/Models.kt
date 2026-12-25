@@ -2,10 +2,10 @@ package com.example.unityport.core
 
 import kotlinx.serialization.Serializable
 
-enum class Quality(val astcBlock: String, val maxTexSize: Int, val jpegQuality: Int, val renderScale: Float) {
-    LOW("8x8", 1024, 75, 0.75f),
-    MEDIUM("6x6", 2048, 85, 0.9f),
-    HIGH("5x5", 4096, 100, 1f)
+enum class Quality(val maxTexSize: Int, val jpegQuality: Int, val renderScale: Float) {
+    LOW(1024, 75, 0.75f),
+    MEDIUM(2048, 85, 0.9f),
+    HIGH(4096, 100, 1f)
 }
 enum class Backend { MONO, IL2CPP, UNKNOWN }
 

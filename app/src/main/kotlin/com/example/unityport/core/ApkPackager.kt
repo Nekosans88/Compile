@@ -82,7 +82,7 @@ class ApkPackager(private val ctx: Context, private val cfg: PortConfig, private
   <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34"/>
   <uses-feature android:glEsVersion="0x00030000" android:required="false"/>
   <uses-permission android:name="android.permission.INTERNET"/>
-  <application android:label="${cfg.appName}" android:extractNativeLibs="true" android:hardwareAccelerated="true">
+  <application android:label="${xmlEscape(cfg.appName)}" android:extractNativeLibs="true" android:hardwareAccelerated="true">
     <activity android:name="$activity" android:exported="true"
       android:theme="@android:style/Theme.NoTitleBar.Fullscreen" android:launchMode="singleTask"
       android:resizeableActivity="false"
@@ -162,6 +162,10 @@ class ApkPackager(private val ctx: Context, private val cfg: PortConfig, private
         }
         out.closeEntry()
     }
+
+    /** Escapa el texto para usarlo dentro de un atributo XML entre comillas dobles. */
+    private fun xmlEscape(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        .replace("\"", "&quot;").replace("'", "&apos;")
 
     private fun run(cmd: List<String>) {
         val p = try { ProcessBuilder(cmd).redirectErrorStream(true).start() } catch (e: java.io.IOException) {

@@ -13,67 +13,23 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - name: SDK, NDK y android.jar
+      - name: SDK y NDK
         run: |
           S=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager
           yes | $S --licenses > /dev/null || true
-          $S "ndk;27.0.12077973" "cmake;3.22.1" "platforms;android-34"
-          mkdir -p app/src/main/assets
-          cp $ANDROID_HOME/platforms/android-34/android.jar app/src/main/assets/android.jar
-      - name: aapt2 y zipalign ARM64
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p /tmp/t app/src/main/jniLibs/arm64-v8a
-          gh release download -R lzhiyong/android-sdk-tools -p '*aarch64*' -D /tmp/t
-          ls -la /tmp/t
-          cd /tmp/t
-          for f in *.zip; do [ -f "$f" ] && unzip -oq "$f"; done || true
-          for f in *.tar.*; do [ -f "$f" ] && tar xf "$f"; done || true
-          cd "$GITHUB_WORKSPACE"
-          A=$(find /tmp/t -type f -name aapt2 | head -1)
-          Z=$(find /tmp/t -type f -name zipalign | head -1)
-          echo "aapt2=$A zipalign=$Z"
-          test -n "$A" && test -n "$Z"
-          cp "$A" app/src/main/jniLibs/arm64-v8a/libaapt2.so
-          cp "$Z" app/src/main/jniLibs/arm64-v8a/libzipalign.so
-          file app/src/main/jniLibs/arm64-v8a/*.so
-      - name: aapt2 y zipalign ARM 32 bits (opcional)
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p /tmp/t32 app/src/main/jniLibs/armeabi-v7a
-          NAMES=$(gh release view -R lzhiyong/android-sdk-tools --json assets -q '.assets[].name')
-          echo "$NAMES"
-          A32=$(echo "$NAMES" | grep -iE 'arm' | grep -viE 'aarch64|arm64' | head -1)
-          echo "asset 32 bits: $A32"
-          test -n "$A32"
-          gh release download -R lzhiyong/android-sdk-tools -p "$A32" -D /tmp/t32
-          cd /tmp/t32
-          for f in *.zip; do [ -f "$f" ] && unzip -oq "$f"; done || true
-          for f in *.tar.*; do [ -f "$f" ] && tar xf "$f"; done || true
-          cd "$GITHUB_WORKSPACE"
-          A=$(find /tmp/t32 -type f -name aapt2 | head -1)
-          Z=$(find /tmp/t32 -type f -name zipalign | head -1)
-          test -n "$A" && test -n "$Z"
-          cp "$A" app/src/main/jniLibs/armeabi-v7a/libaapt2.so
-          cp "$Z" app/src/main/jniLibs/armeabi-v7a/libzipalign.so
-      - name: Compilar overlay de controles
-        run: |
-          S=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager
-          $S "build-tools;34.0.0"
-          AJ=$ANDROID_HOME/platforms/android-34/android.jar
-          mkdir -p /tmp/stub /tmp/ov /tmp/ov-dex app/src/main/assets/overlay
-          javac -encoding UTF-8 --release 8 -cp "$AJ" -d /tmp/stub overlay/stub/com/unity3d/player/UnityPlayerActivity.java
-          javac -encoding UTF-8 --release 8 -cp "$AJ:/tmp/stub" -d /tmp/ov overlay/src/com/unityport/overlay/*.java
-          $ANDROID_HOME/build-tools/34.0.0/d8 --release --min-api 24 --lib "$AJ" --classpath /tmp/stub --output /tmp/ov-dex $(find /tmp/ov -name '*.class')
-          cp /tmp/ov-dex/classes.dex app/src/main/assets/overlay/overlay.dex
+          $S "ndk;27.0.12077973" "cmake;3.22.1" "platforms;android-35" "build-tools;34.0.0"
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.9
+      # La tarea prepareBundledAssets de Gradle compila overlay.dex, copia android.jar y descarga
+      # el motor mkxp-z Reworked con verificación SHA-256.
       - name: Compilar
         run: gradle :app:assembleDebug --stacktrace
+      - name: Comprobar assets generados
+        run: |
+          for f in android.jar overlay/overlay.dex engine/mkxpz-arm64.apk engine/mkxpz-v7a.apk; do
+            test -s "app/build/generated/bundledAssets/$f" || { echo "Falta $f"; exit 1; }
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: UnityPort-debug
