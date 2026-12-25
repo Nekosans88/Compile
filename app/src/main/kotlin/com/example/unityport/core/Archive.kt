@@ -1,12 +1,13 @@
 package com.example.unityport.core
 
+import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
+import org.apache.commons.compress.archivers.zip.ZipFile
 import java.io.Closeable
+import java.io.File
 import java.io.InputStream
 import java.io.RandomAccessFile
 import java.util.zip.Inflater
 import java.util.zip.InflaterInputStream
-import java.util.zip.ZipEntry
-import java.util.zip.ZipFile
 
 /** Origen de archivos de un juego dentro de un contenedor (ZIP, paquete de NW.js...). */
 interface Archive : Closeable {
@@ -15,9 +16,11 @@ interface Archive : Closeable {
     fun open(name: String): InputStream
 }
 
-class JavaZipArchive(private val z: ZipFile) : Archive {
-    private val map: Map<String, ZipEntry> =
-        z.entries().asSequence().filter { !it.isDirectory }.associateBy { it.name.replace('\\', '/') }
+/** ZIP aleatorio con Commons Compress: lee también Deflate64, BZip2 y otros métodos que escribe 7-Zip. */
+class JavaZipArchive(file: File) : Archive {
+    private val z = ZipFile.builder().setFile(file).get()
+    private val map: Map<String, ZipArchiveEntry> =
+        z.entries.asSequence().filter { !it.isDirectory }.associateBy { it.name.replace('\\', '/') }
     override val names: List<String> = map.keys.toList()
     override fun open(name: String): InputStream = z.getInputStream(map.getValue(name))
     override fun close() = z.close()

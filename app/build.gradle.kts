@@ -37,7 +37,29 @@ android {
     }
     externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt") } }
     buildFeatures { compose = true }
+    signingConfigs {
+        // Firma de release opcional por variables de entorno (CI con secretos); sin ellas se usa la clave de depuración.
+        val ks = System.getenv("UNITYPORT_KEYSTORE")?.takeIf { it.isNotBlank() }?.let(::file)?.takeIf { it.isFile }
+        if (ks != null) {
+            create("release") {
+                storeFile = ks
+                storePassword = System.getenv("UNITYPORT_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("UNITYPORT_KEY_ALIAS")
+                keyPassword = System.getenv("UNITYPORT_KEY_PASSWORD")
+            }
+        }
+    }
+    buildTypes {
+        release {
+            // APK release más ligero: quita código y recursos que no se usan.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+        }
+    }
     packaging {
+        resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
         jniLibs {
             useLegacyPackaging = true
             keepDebugSymbols += listOf("**/libaapt2.so", "**/libzipalign.so")
@@ -65,6 +87,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("com.android.tools.build:apksig:8.7.3")
+    implementation("org.apache.commons:commons-compress:1.27.1")
 }
 
 val prepareBundledAssets by tasks.registering {

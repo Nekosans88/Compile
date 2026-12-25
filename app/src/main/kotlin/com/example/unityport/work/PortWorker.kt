@@ -35,14 +35,16 @@ class PortWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         try {
             val cfg = Json.decodeFromString<PortConfig>(inputData.getString(KEY_CFG)!!)
-            val qcfg = cfg.copy(quality = MemoryGuard.recommend(applicationContext, cfg.quality))
+            val gpuTier = runCatching { GpuProfile.tier(GpuProfile.renderer()) }.getOrDefault(-1)
+            val qcfg = cfg.copy(quality = MemoryGuard.recommend(applicationContext, cfg.quality, gpuTier))
             setProgress(workDataOf(KEY_PCT to 2, KEY_MSG to "Analizando juego"))
             val an = UnityAnalyzer(applicationContext)
             val progress = { pct: Int, msg: String ->
                 setForegroundAsync(foreground(pct, msg)); setProgressAsync(workDataOf(KEY_PCT to pct, KEY_MSG to msg)); Unit
             }
-            if (qcfg.quality != cfg.quality) progress(3, "Calidad ajustada a ${qcfg.quality.name} por la memoria del teléfono")
+            if (qcfg.quality != cfg.quality) progress(3, "Calidad ajustada a ${qcfg.quality.name} para este teléfono")
             val uri = Uri.parse(cfg.gameTreeUri)
+            Storage.requireSpaceFor(applicationContext, uri)
             val apk = if (cfg.sourceIsApk) {
                 val info = an.analyzeApk(uri)
                 require(info.backend != Backend.UNKNOWN) { "El APK no parece de Unity (sin Mono ni IL2CPP)" }
@@ -83,7 +85,9 @@ class PortWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
             }
             Result.success(workDataOf(KEY_APK to apk.path))
         } catch (e: Throwable) {
-            Result.failure(workDataOf(KEY_ERR to (e.message ?: e.toString())))
+            val msg = if (Storage.isNoSpace(e)) "Se llenó el almacenamiento mientras se creaba el APK. Libera espacio e inténtalo otra vez."
+                else e.message ?: e.toString()
+            Result.failure(workDataOf(KEY_ERR to msg))
         }
     }
 }

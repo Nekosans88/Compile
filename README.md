@@ -38,7 +38,9 @@ Para Unity Mono hace falta una plantilla de la MISMA versión de Unity. La app l
 ## Limitaciones reales
 - **IL2CPP de PC no es portable** (código nativo x86-64). Solo Mono (DLL gestionadas) o rebuild.
 - Los **shaders** de PC no se convierten; ver `docs/ERRORS.md`.
-- Las **texturas** no se convierten a ASTC/ETC2 (pendiente). Solo se reducen imágenes sueltas PNG/JPEG; ver `docs/ERRORS.md`.
+- Las **texturas** no se convierten a ASTC/ETC2 (pendiente). Solo se reducen imágenes sueltas PNG/JPEG; ver `docs/ERRORS.md`. La calidad se baja sola si el teléfono tiene poca RAM o una GPU muy débil (`MemoryGuard` y `GpuProfile`).
+- Los **ZIP** de juegos se leen con Commons Compress: aceptan Deflate64, BZip2 y otros métodos de 7-Zip.
+- Antes de crear un APK se comprueba el espacio libre en el almacenamiento interno.
 - Versiones de formato serializado distintas entre versiones de Unity: la plantilla debe coincidir exactamente.
 - Juegos con `data.unity3d` (UnityFS) requieren extraer antes (AssetsTools.NET).
 - **APKs divididos (splits)** no se soportan: elige un APK único.
@@ -46,4 +48,4 @@ Para Unity Mono hace falta una plantilla de la MISMA versión de Unity. La app l
 - No redistribuyas las plantillas de Unity (licencia).
 
 ## Compilar
-Abre en Android Studio (Ladybug+) con NDK 27 → Run. Gradle descarga el motor mkxp-z con verificación SHA-256 y genera `android.jar` y `overlay/overlay.dex`. También puedes descargar el APK del workflow de GitHub Actions.
+Abre en Android Studio (Ladybug+) con NDK 27 → Run. Gradle descarga el motor mkxp-z con verificación SHA-256 y genera `android.jar` y `overlay/overlay.dex`. También puedes descargar los APK (debug y release) desde los artefactos del workflow de GitHub Actions o desde la release `latest`, que se actualiza con cada push a `main`. La release usa `v*` como etiqueta para publicar un APK release con contraseña propia: define los secretos `UNITYPORT_KEYSTORE_BASE64`, `UNITYPORT_KEYSTORE_PASSWORD`, `UNITYPORT_KEY_ALIAS` y `UNITYPORT_KEY_PASSWORD`; sin ellos se firma con la clave de depuración. El APK release activa R8 y reduce recursos.

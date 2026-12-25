@@ -3,6 +3,7 @@ package com.example.unityport.core
 import android.content.Context
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
+import org.apache.commons.compress.archivers.zip.ZipArchiveInputStream
 import java.io.InputStream
 import java.util.zip.ZipInputStream
 
@@ -35,10 +36,10 @@ class UnityAnalyzer(private val ctx: Context) {
         var head: ByteArray? = null; var rank = Int.MAX_VALUE
         val order = listOf("globalgamemanagers", "data.unity3d", "level0", "resources.assets")
         ctx.contentResolver.openInputStream(zipUri)!!.use { raw ->
-            ZipInputStream(raw.buffered(1 shl 16)).use { zis ->
+            ZipArchiveInputStream(raw.buffered(1 shl 16), "UTF-8", true, true).use { zis ->
                 var e = zis.nextEntry
                 while (e != null) {
-                    if (!e.isDirectory) {
+                    if (!e.isDirectory && zis.canReadEntryData(e)) {
                         val rel = PcPaths.relUnderData(e.name)
                         if (rel != null) {
                             when {

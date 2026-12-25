@@ -93,7 +93,7 @@ class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
 
     private fun probeZip(): WebKind? {
         ctx.contentResolver.openInputStream(Uri.parse(cfg.gameTreeUri))!!.use { i -> zipCopy.outputStream().use { i.copyTo(it) } }
-        val a = JavaZipArchive(ZipFile(zipCopy))
+        val a = JavaZipArchive(zipCopy)
         if (setupArchive(a)) return kind
         a.close()
         zipCopy.delete()

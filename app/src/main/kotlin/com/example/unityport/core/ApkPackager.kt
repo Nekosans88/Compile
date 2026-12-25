@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import org.apache.commons.compress.archivers.zip.ZipArchiveInputStream
 import java.io.File
 import java.io.InputStream
 import java.util.zip.*
@@ -120,13 +121,14 @@ class ApkPackager(private val ctx: Context, private val cfg: PortConfig, private
     private fun addGameFromZip(out: ZipOutputStream) {
         val seen = HashSet<String>()
         ctx.contentResolver.openInputStream(Uri.parse(cfg.gameTreeUri))!!.use { raw ->
-            ZipInputStream(raw.buffered(1 shl 16)).use { zis ->
+            ZipArchiveInputStream(raw.buffered(1 shl 16), "UTF-8", true, true).use { zis ->
                 var e = zis.nextEntry
                 while (e != null) {
                     if (!e.isDirectory) {
                         val rel = PcPaths.relUnderData(e.name)
-                        if (rel != null && PcPaths.keep(rel, info.backend) && seen.add(rel)) {
-                            writeAsset(out, rel, zis)
+                        if (rel != null && PcPaths.keep(rel, info.backend)) {
+                            require(zis.canReadEntryData(e)) { "El ZIP usa una compresión no soportada: ${e.name}" }
+                            if (seen.add(rel)) writeAsset(out, rel, zis)
                         }
                     }
                     e = zis.nextEntry

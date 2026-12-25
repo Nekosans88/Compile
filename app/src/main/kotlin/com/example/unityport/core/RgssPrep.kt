@@ -3,9 +3,9 @@ package com.example.unityport.core
 import android.content.Context
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
+import org.apache.commons.compress.archivers.zip.ZipFile
 import java.io.File
 import java.io.InputStream
-import java.util.zip.ZipFile
 
 /**
  * Ayudas de RPG Maker XP / VX / VX Ace (RGSS) para RgssApkBuilder: encuentra la carpeta del juego
@@ -58,14 +58,15 @@ class RgssPrep(private val ctx: Context, private val cfg: PortConfig) {
         val tmp = File(ctx.cacheDir, "rgss_src.zip")
         ctx.contentResolver.openInputStream(Uri.parse(cfg.gameTreeUri))!!.use { i -> tmp.outputStream().use { i.copyTo(it) } }
         try {
-            return ZipFile(tmp).use { zf ->
-                val names = zf.entries().asSequence().filter { !it.isDirectory }.map { it.name.replace('\\', '/') }.toList()
+            return ZipFile.builder().setFile(tmp).get().use { zf ->
+                val entries = zf.entries.asSequence().filter { e -> !e.isDirectory }.toList()
+                val names = entries.map { e -> e.name.replace('\\', '/') }
                 val prefixes = names.mapNotNull { n -> SCRIPTS.matchEntire(n)?.groupValues?.get(1) } +
                     names.mapNotNull { n -> ARCHIVE.matchEntire(n)?.groupValues?.get(1) } +
                     names.mapNotNull { n -> INI.matchEntire(n)?.groupValues?.get(1) }
                 val prefix = prefixes.minByOrNull { it.length } ?: return@use 0
                 var count = 0
-                zf.entries().asSequence().filter { !it.isDirectory }.forEach { e ->
+                entries.forEach { e ->
                     val n = e.name.replace('\\', '/')
                     if (!n.startsWith(prefix)) return@forEach
                     action(n.removePrefix(prefix)) { zf.getInputStream(e) }
