@@ -22,3 +22,21 @@ object Tools {
         }
     } catch (e: Exception) { false }
 }
+
+/** Deja en el APK creado solo las librerías nativas de la arquitectura que usa este teléfono. */
+object NativeAbis {
+    private val LIB = Regex("^lib/([^/]+)/")
+    fun of(path: String): String? = LIB.find(path)?.groupValues?.get(1)
+
+    /** ABI a conservar; null si el APK no trae una compatible y se dejan todas. */
+    fun target(abis: Set<String>): String? = when {
+        Abi.primary in abis -> Abi.primary
+        Abi.primary == "arm64-v8a" && "armeabi-v7a" in abis -> "armeabi-v7a"
+        else -> null
+    }
+
+    fun keep(path: String, target: String?): Boolean {
+        val abi = of(path) ?: return true
+        return target == null || abi == target
+    }
+}

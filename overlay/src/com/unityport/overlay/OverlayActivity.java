@@ -47,7 +47,11 @@ public class OverlayActivity extends com.unity3d.player.UnityPlayerActivity {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences("unityport_controls", 0);
         String quality = readAsset("unityport_quality.txt", "medium");
-        renderScale = quality.equals("low") ? 0.75f : quality.equals("medium") ? 0.9f : 1f;
+        float fileScale = quality.equals("low") ? 0.75f : quality.equals("medium") ? 0.9f : 1f;
+        // Si el APK se creó en otro teléfono, la GPU de este también decide la resolución interna.
+        int gpuTier = GpuTier.current();
+        float gpuScale = gpuTier == 0 ? 0.75f : gpuTier == 1 ? 0.9f : 1f;
+        renderScale = Math.min(fileScale, gpuScale);
         overlay = new ControlsOverlay(this, callbacks);
         addContentView(overlay, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));

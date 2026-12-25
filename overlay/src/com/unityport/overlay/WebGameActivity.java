@@ -90,7 +90,8 @@ public class WebGameActivity extends Activity {
         prefs = getSharedPreferences("unityport_controls", 0);
         entry = readAsset("webgame_entry.txt", "index.html").trim();
         kind = readAsset("webgame_kind.txt", "html5").trim();
-        lowQuality = readAsset("unityport_quality.txt", "medium").trim().equals("low");
+        // Calidad del APK; una GPU muy débil también activa el modo ligero al abrir el juego.
+        lowQuality = readAsset("unityport_quality.txt", "medium").trim().equals("low") || GpuTier.current() == 0;
         currentRenderer = prefs.contains("renderer") ? prefs.getString("renderer", "auto")
                 : (lowQuality ? "canvas" : "auto");
         boolean rpg = kind.startsWith("rpg");

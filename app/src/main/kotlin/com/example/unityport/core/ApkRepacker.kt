@@ -52,8 +52,11 @@ class ApkRepacker(private val ctx: Context, private val cfg: PortConfig) {
                     outPkg = runCatching { AxmlEditor.parse(z.getInputStream(e).use { it.readBytes() }).getPackage() }
                         .getOrNull()?.takeIf { it.isNotBlank() } ?: outPkg
                 }
-                z.entries().asSequence()
-                    .filter { !it.name.startsWith("META-INF/") && it.name != "assets/touch_layout.json" }
+                val entries = z.entries().asSequence().toList()
+                // Fuera las librerías de otras arquitecturas (x86, la otra ARM): el APK ocupa menos.
+                val targetAbi = NativeAbis.target(entries.mapNotNull { NativeAbis.of(it.name) }.toSet())
+                entries
+                    .filter { !it.name.startsWith("META-INF/") && it.name != "assets/touch_layout.json" && NativeAbis.keep(it.name, targetAbi) }
                     .forEach { e ->
                         // Solo assets del juego: res/ (iconos, nine-patch...) y resources.arsc no se tocan.
                         if (cfg.quality != Quality.HIGH && e.name.startsWith("assets/") && ImageOptimizer.isImage(e.name) &&

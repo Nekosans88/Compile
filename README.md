@@ -39,6 +39,7 @@ Para Unity Mono hace falta una plantilla de la MISMA versión de Unity. La app l
 - **IL2CPP de PC no es portable** (código nativo x86-64). Solo Mono (DLL gestionadas) o rebuild.
 - Los **shaders** de PC no se convierten; ver `docs/ERRORS.md`.
 - Las **texturas** no se convierten a ASTC/ETC2 (pendiente). Solo se reducen imágenes sueltas PNG/JPEG; ver `docs/ERRORS.md`. La calidad se baja sola si el teléfono tiene poca RAM o una GPU muy débil (`MemoryGuard` y `GpuProfile`).
+- Las **APK generadas** aplican la misma optimización: guardan solo las librerías nativas de la arquitectura del teléfono y, al abrirse, vuelven a bajar la calidad si la GPU del teléfono que juega es débil (`GpuTier`).
 - Los **ZIP** de juegos se leen con Commons Compress: aceptan Deflate64, BZip2 y otros métodos de 7-Zip.
 - Antes de crear un APK se comprueba el espacio libre en el almacenamiento interno.
 - Versiones de formato serializado distintas entre versiones de Unity: la plantilla debe coincidir exactamente.

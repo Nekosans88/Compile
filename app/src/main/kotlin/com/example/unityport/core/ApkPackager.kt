@@ -30,9 +30,12 @@ class ApkPackager(private val ctx: Context, private val cfg: PortConfig, private
         val unsigned = File(work, "unsigned.apk")
         ZipOutputStream(unsigned.outputStream().buffered(1 shl 16)).use { out ->
             val names = ArrayList<String>()
-            ZipFile(tpl).use { z -> z.entries().asSequence()
-                .filter { !it.name.startsWith("META-INF/") && it.name != "AndroidManifest.xml" && !it.name.startsWith("assets/bin/Data/") }
-                .forEach { names += it.name; copyEntry(z, it, out) } }
+            ZipFile(tpl).use { z ->
+                val entries = z.entries().asSequence().filter { !it.name.startsWith("META-INF/") && it.name != "AndroidManifest.xml" && !it.name.startsWith("assets/bin/Data/") }.toList()
+                // Solo las librerías nativas de la arquitectura de este teléfono.
+                val targetAbi = NativeAbis.target(entries.mapNotNull { NativeAbis.of(it.name) }.toSet())
+                entries.filter { NativeAbis.keep(it.name, targetAbi) }.forEach { names += it.name; copyEntry(z, it, out) }
+            }
             // Solo el manifiesto nuevo: res/ y resources.arsc se quedan los de la plantilla.
             ZipFile(manifestApk).use { z -> z.getEntry("AndroidManifest.xml")?.let { copyEntry(z, it, out) } }
 
