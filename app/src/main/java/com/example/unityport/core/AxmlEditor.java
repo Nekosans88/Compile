@@ -276,6 +276,32 @@ public final class AxmlEditor {
         setString(a, label);
     }
 
+    /** Cambia la etiqueta de la actividad que tiene el intent-filter LAUNCHER (título en "recientes"). */
+    public void setLauncherLabel(String label) {
+        for (int start : elements("activity")) {
+            int end = endOf(start);
+            boolean launcher = false;
+            for (int k = start; k <= end; k++) {
+                Node c = nodes.get(k);
+                if (c.type == 0x0102 && "category".equals(str(c.name))) {
+                    String v = attrString(c, "name", true);
+                    if (v != null && v.endsWith("LAUNCHER")) launcher = true;
+                }
+            }
+            if (!launcher) continue;
+            Node act = nodes.get(start);
+            Attr a = find(act, "label", true);
+            if (a == null) {
+                int n = attrNameOrNull("label", 0x01010001);
+                if (n < 0) return;
+                a = new Attr(); a.ns = androidUri(); a.name = n;
+                act.attrs.add(a);
+            }
+            setString(a, label);
+            return;
+        }
+    }
+
     /** Quita de la actividad dada los intent-filter que contengan una categoría LAUNCHER. */
     public int removeLauncherFilters(String activityClass) {
         int removed = 0;

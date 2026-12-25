@@ -44,6 +44,7 @@ fun PortScreen(vm: PortViewModel) {
         u?.let { ctx.contentResolver.takePersistableUriPermission(it, 1); vm.setZip(it) } }
     val pickTpl = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> u?.let(vm::importTemplate) }
     val pickRtp = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { u -> u?.let(vm::setRtp) }
+    val pickRenpy = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> u?.let(vm::importRenpyTemplate) }
     val pickIcon = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { vm.setIcon(it) }
     val pickBg = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u -> u?.let(vm::setBackground) }
     // La notificación de progreso del worker necesita permiso en Android 13+; se pide al iniciar, no al abrir la app.
@@ -107,7 +108,7 @@ fun PortScreen(vm: PortViewModel) {
                 }
 
                 if (showTpl) Panel {
-                    Text("Plantillas de Unity")
+                    Text("Plantillas (Unity, Ren'Py y RTP)")
                     Text("Es el motor de Android de la misma versión que el juego. Guardadas: " + if (tpl.list.isEmpty()) "ninguna" else "")
                     tpl.list.forEach { n ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -156,6 +157,36 @@ fun PortScreen(vm: PortViewModel) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { pickRtp.launch(null) }) { Text("Elegir carpeta RTP") }
                         OutlinedButton(onClick = vm::clearRtp, enabled = tpl.rtp.isNotEmpty()) { Text("Quitar") }
+                    }
+
+                    Text("Ren'Py (novelas visuales)")
+                    Text("Se empaquetan con una plantilla del motor Ren'Py: el APK de un juego Ren'Py de la misma versión. " +
+                        "Guardadas: " + if (tpl.renpy.isEmpty()) "ninguna" else "")
+                    tpl.renpy.forEach { n ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(n, Modifier.weight(1f))
+                            TextButton(onClick = { vm.deleteRenpyTemplate(n) }) { Text("Borrar") }
+                        }
+                    }
+                    Button(onClick = { pickRenpy.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }, enabled = !tpl.renpyBusy) {
+                        Text(if (tpl.renpyBusy) "Importando plantilla Ren'Py…" else "Importar APK de Ren'Py (plantilla)")
+                    }
+                    tpl.renpyMsg?.let { Text(it) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Switch(tpl.renpyInstalled, vm::setRenpyInstalled); Spacer(Modifier.width(8.dp))
+                        Text("Buscar la plantilla en mis apps Ren'Py instaladas", Modifier.weight(1f))
+                    }
+                    OutlinedButton(onClick = vm::searchRenpyTemplates, enabled = !tpl.renpySearching, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (tpl.renpySearching) "Buscando apps Ren'Py instaladas…" else "Buscar apps Ren'Py instaladas")
+                    }
+                    tpl.renpyFound?.forEach { app ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(app.label)
+                                Text("Ren'Py ${app.version ?: "versión desconocida"} · ${app.packageName}", style = MaterialTheme.typography.bodySmall)
+                            }
+                            TextButton(onClick = { vm.useInstalledRenpy(app) }, enabled = !tpl.renpyBusy) { Text("Usar") }
+                        }
                     }
                 }
 

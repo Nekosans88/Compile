@@ -1,6 +1,6 @@
 # UnityPort Android
 
-Reempaqueta builds de Unity en un APK firmado, directamente en el teléfono (API 24+; Unity en ARM64 y web también en 32 bits). También empaqueta juegos web (RPG Maker MV/MZ, TyranoScript, HTML5, NW.js) y juegos de RPG Maker XP/VX/VX Ace con su propio motor incluido.
+Reempaqueta builds de Unity en un APK firmado, directamente en el teléfono (API 24+; Unity en ARM64 y web también en 32 bits). También empaqueta juegos web (RPG Maker MV/MZ, TyranoScript, HTML5, NW.js), juegos de RPG Maker XP/VX/VX Ace con su propio motor incluido y novelas visuales de Ren'Py con una plantilla del motor.
 
 > ⚠️ Úsalo solo con juegos de tu propiedad o con permiso del titular. Ver "Limitaciones".
 
@@ -11,7 +11,9 @@ flowchart TD
   B -->|Sí| W[WebView + assets/www + overlay]
   B -->|No| C{¿RPG Maker XP/VX/VX Ace?}
   C -->|Sí| R[APK propio: motor mkxp-z incluido + juego + RTP + lanzador]
-  C -->|No| D{¿Es un APK de Unity?}
+  C -->|No| RN{¿Ren'Py? game/ con .rpyc o .rpa}
+  RN -->|Sí| RP[APK propio: plantilla del motor Ren'Py + juego]
+  RN -->|No| D{¿Es un APK de Unity?}
   D -->|Sí| P[Reempaquetar: overlay táctil + optimizar assets del juego]
   D -->|No| E[Analizar: globalgamemanagers / level0]
   E -->|Mono Assembly-CSharp.dll| F[Elegir plantilla Unity versión exacta]
@@ -32,6 +34,7 @@ Los assets que la app necesita al crear APKs se preparan solos al compilar (tare
 1. `android.jar` (plataforma 35) sale del Android SDK instalado.
 2. `overlay/overlay.dex` se compila desde `overlay/` con `javac` + `d8` (build-tools 34).
 3. **Motor mkxp-z Reworked** para RPG Maker XP/VX/VX Ace: se descarga de una release fijada (arm64-v8a y armeabi-v7a) y se verifica con SHA-256. Va dentro de la app (`assets/engine/`), así que los juegos RGSS **no dependen de que mkxp-z esté instalado**.
+4. **Ren'Py**: no se incluye el motor porque va atado a la versión de cada juego. Se usa como plantilla el APK de un juego Ren'Py (importado en Plantillas → Ren'Py o una app Ren'Py instalada). El juego debe ser una distribución compilada (`.rpyc` o `.rpa`); ver `docs/RENPY.md`.
 
 Para Unity Mono hace falta una plantilla de la MISMA versión de Unity. La app la consigue de una app Unity instalada en el teléfono, de un APK importado o de una URL HTTPS propia (Plantillas). No redistribuyas las plantillas de Unity (licencia).
 
@@ -46,6 +49,7 @@ Para Unity Mono hace falta una plantilla de la MISMA versión de Unity. La app l
 - Juegos con `data.unity3d` (UnityFS) requieren extraer antes (AssetsTools.NET).
 - **APKs divididos (splits)** no se soportan: elige un APK único.
 - **RPG Maker XP/VX/VX Ace**: si el juego usa el RTP, elige la carpeta RTP en Plantillas antes de crear el APK. mkxp-z es GPLv2+/GPLv3: si compartes el APK resultante, cumple esa licencia. El APK copia el juego a su almacenamiento interno en el primer arranque.
+- **Ren'Py**: necesita una plantilla de su motor (APK de un juego Ren'Py) de la misma versión `major.minor` que el juego. Solo se aceptan distribuciones con scripts compilados (`.rpyc`/`.rpa`). El icono es el de la plantilla y no se aplican las optimizaciones de Unity (calidad de imágenes ni perfiles de GPU). Ver `docs/RENPY.md`.
 - No redistribuyas las plantillas de Unity (licencia).
 
 ## Compilar

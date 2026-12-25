@@ -62,6 +62,15 @@ class PortWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
                 } else {
                 val unsupported = web.unsupportedEngine()
                 web.release()
+                if (unsupported != null && unsupported.contains("Ren'Py")) {
+                    // Ren'Py: APK propio con una plantilla del motor (APK de Ren'Py) elegida o instalada.
+                    progress(3, "Ren'Py detectado: creando APK con la plantilla del motor")
+                    val rb = RenpyApkBuilder(applicationContext, qcfg)
+                    val renpyApk = rb.build(progress)
+                    val out = rb.warning?.let { workDataOf(KEY_APK to renpyApk.path, KEY_NOTE to it) }
+                        ?: workDataOf(KEY_APK to renpyApk.path)
+                    return@withContext Result.success(out)
+                }
                 if (unsupported != null && unsupported.contains("mkxp-z")) {
                     // RPG Maker XP/VX/Ace: APK propio con el motor mkxp-z incluido en la app (no hace falta instalarlo).
                     progress(3, "RPG Maker XP/VX/Ace detectado: creando APK con su propio motor")
