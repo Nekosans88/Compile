@@ -44,6 +44,7 @@ fun PortScreen(vm: PortViewModel) {
         u?.let { ctx.contentResolver.takePersistableUriPermission(it, 1); vm.setZip(it) } }
     val pickTpl = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> u?.let(vm::importTemplate) }
     val pickRtp = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { u -> u?.let(vm::setRtp) }
+    val pickEngine = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> u?.let(vm::importEngine) }
     val pickIcon = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { vm.setIcon(it) }
     val pickBg = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u -> u?.let(vm::setBackground) }
 
@@ -148,6 +149,14 @@ fun PortScreen(vm: PortViewModel) {
                         OutlinedButton(onClick = { pickRtp.launch(null) }) { Text("Elegir carpeta RTP") }
                         OutlinedButton(onClick = vm::clearRtp, enabled = tpl.rtp.isNotEmpty()) { Text("Quitar") }
                     }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Switch(tpl.rgssApk, vm::setRgssApk); Spacer(Modifier.width(8.dp))
+                        Text("Crear un APK con mkxp-z (experimental). Apagado: solo preparar la carpeta", Modifier.weight(1f))
+                    }
+                    Text("Motor mkxp-z: " + tpl.engine)
+                    OutlinedButton(onClick = { pickEngine.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }) {
+                        Text("Importar APK de mkxp-z")
+                    }
                 }
 
                 Panel {
@@ -167,7 +176,7 @@ fun PortScreen(vm: PortViewModel) {
                     if (s.running) { LinearProgressIndicator(progress = { s.pct / 100f }, Modifier.fillMaxWidth()); Text("${s.pct}% · ${s.msg}") }
                     s.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     s.note?.let { Text(it) }
-                    if (s.note != null) Button(onClick = vm::openEngine, modifier = Modifier.fillMaxWidth()) { Text("Abrir mkxp-z") }
+                    if (s.note != null && s.apk == null) Button(onClick = vm::openEngine, modifier = Modifier.fillMaxWidth()) { Text("Abrir mkxp-z") }
                     Button(onClick = vm::start, enabled = !s.running, modifier = Modifier.fillMaxWidth()) { Text("Crear APK") }
                     if (s.apk != null) Button(onClick = vm::install, modifier = Modifier.fillMaxWidth()) { Text("Instalar") }
                 }

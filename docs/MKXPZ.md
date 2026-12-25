@@ -1,20 +1,27 @@
-# RPG Maker XP / VX / VX Ace (modo mkxp-z asistido)
+# RPG Maker XP / VX / VX Ace con mkxp-z
 
-Estos juegos usan scripts Ruby (RGSS) y necesitan un motor nativo. UnityPort no genera un APK para ellos:
-prepara el juego para el reproductor **mkxp-z** (paquete `com.hatkid.mkxpz`).
+Estos juegos usan scripts Ruby (RGSS) y necesitan un motor nativo. UnityPort usa **mkxp-z Reworked**
+(paquete `com.hatkid.mkxpz`) como motor y puede trabajar de dos maneras.
 
-## Qué hace la app
+## 1. APK propio (por defecto, experimental)
 1. Detecta XP/VX/Ace por `Game.ini`, `Data/Scripts.*` o `Game.rgss*a`.
-2. Copia el juego a `/storage/emulated/0/mkxp-z/<nombre>/` (carpeta o ZIP).
-3. Lee `Game.ini` (`RTP=` / `RTP1=`) y comprueba `/storage/emulated/0/mkxp-z/RTP/<RTP>/`.
-4. Si falta el RTP y elegiste una carpeta en **Plantillas → RTP**, la copia sola.
-5. Muestra el resultado y el botón **Abrir mkxp-z**.
+2. Toma el APK del motor (importado en **Plantillas → Importar APK de mkxp-z**, o el de la app instalada).
+3. Edita su manifiesto binario (`AxmlEditor`) y `resources.arsc` (`ArscPatcher`): nuevo `package`, etiqueta,
+   autoridades y permisos renombrados (las clases `com.hatkid.mkxpz.*` se conservan), y se sustituye la actividad
+   de arranque por `RgssLauncherActivity`.
+4. Añade el juego en `assets/game`, el RTP elegido en `assets/rtp` y un `unityport_rgss.json`.
+5. Alinea y firma. En el primer arranque el lanzador copia el juego a `files/games/<id>` y el RTP a
+   `files/RTP/<nombre>` (el motor busca el RTP en esa carpeta) y abre `com.hatkid.mkxpz.MainActivity`
+   con `mkxpz.game_path`, `mkxpz.game_title` y `mkxpz.game_id`.
+
+Límites: solo corre en las arquitecturas que traiga el APK del motor (el de arm64 no sirve en 32 bits);
+el icono es el del motor; mkxp-z es GPLv2+, así que compartir el APK resultante exige cumplir esa licencia;
+el RTP de RPG Maker tiene su propia licencia: úsalo solo para tu propio uso.
+
+## 2. Preparación asistida
+Con el interruptor apagado (o sin motor) la app copia el juego a `/storage/emulated/0/mkxp-z/<juego>/`, comprueba
+`mkxp-z/RTP/<RTP>/` (leyendo `Game.ini`) y abre mkxp-z.
 
 ## Error `No such file or directory - Graphics/Titles2/...`
-Es el RTP que falta (recursos estándar de RPG Maker). Carpeta esperada:
-`mkxp-z/RTP/RPGVXAce` (VX Ace), `mkxp-z/RTP/RPGVX` (VX) o `mkxp-z/RTP/Standard` (XP),
-con `Graphics` y `Audio` dentro.
-
-## Por qué no hay APK propio
-La pantalla de juego de mkxp-z no es accesible desde otras apps, y un APK propio exigiría cambiar el nombre del
-paquete y cumplir la GPLv2+. Se puede estudiar más adelante.
+Es el RTP que falta. Carpeta esperada: `RTP/RPGVXAce` (VX Ace), `RTP/RPGVX` (VX) o `RTP/Standard` (XP), con
+`Graphics` y `Audio` dentro. Elígela en **Plantillas → RTP** antes de crear el APK.

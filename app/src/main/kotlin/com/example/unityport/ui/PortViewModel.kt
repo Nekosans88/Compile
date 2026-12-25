@@ -45,14 +45,15 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
         val list: List<String> = emptyList(), val useInstalled: Boolean = true, val useRemote: Boolean = true,
         val close: Boolean = false, val url: String = TemplateStore.DEFAULT_URL, val msg: String? = null, val busy: Boolean = false,
         val found: List<InstalledTemplate>? = null, val searching: Boolean = false, val searchMsg: String? = null,
-        val rtp: String = ""
+        val rtp: String = "", val rgssApk: Boolean = true, val engine: String = ""
     )
     private val tprefs = app.getSharedPreferences("templates", 0)
     private val _tpl = MutableStateFlow(TplState(
         list = TemplateStore.list(app), useInstalled = tprefs.getBoolean("installed", true),
         useRemote = tprefs.getBoolean("remote", true), close = tprefs.getBoolean("close", false),
         url = tprefs.getString("url", TemplateStore.DEFAULT_URL) ?: TemplateStore.DEFAULT_URL,
-        rtp = tprefs.getString("rtp_uri", null)?.let { Uri.parse(it).lastPathSegment ?: it } ?: ""))
+        rtp = tprefs.getString("rtp_uri", null)?.let { Uri.parse(it).lastPathSegment ?: it } ?: "",
+        rgssApk = tprefs.getBoolean("rgss_apk", true), engine = RgssApkBuilder.describeEngine(app)))
     val tpl = _tpl.asStateFlow()
     fun setUseInstalled(v: Boolean) { tprefs.edit().putBoolean("installed", v).apply(); _tpl.update { it.copy(useInstalled = v) } }
     fun setUseRemote(v: Boolean) { tprefs.edit().putBoolean("remote", v).apply(); _tpl.update { it.copy(useRemote = v) } }
@@ -124,6 +125,24 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
         tprefs.edit().putString("rtp_uri", u.toString()).apply()
         _tpl.update { it.copy(rtp = u.lastPathSegment ?: u.toString()) }
     }
+    fun setRgssApk(v: Boolean) { tprefs.edit().putBoolean("rgss_apk", v).apply(); _tpl.update { it.copy(rgssApk = v) } }
+
+    /** APK de mkxp-z (Reworked) usado como motor para crear APK de RPG Maker XP/VX/Ace. */
+    fun importEngine(u: Uri) {
+        val app = getApplication<Application>()
+        _tpl.update { it.copy(engine = "importando…") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val dst = RgssApkBuilder.importedEngine(app)
+            dst.parentFile?.mkdirs()
+            val ok = runCatching {
+                app.contentResolver.openInputStream(u)!!.use { i -> dst.outputStream().use { i.copyTo(it) } }
+                RgssApkBuilder.validate(dst)
+            }.getOrDefault(false)
+            if (!ok) dst.delete()
+            _tpl.update { it.copy(engine = if (ok) RgssApkBuilder.describeEngine(app) else "APK no válido (¿es mkxp-z Reworked?)") }
+        }
+    }
+
     fun clearRtp() { tprefs.edit().remove("rtp_uri").apply(); _tpl.update { it.copy(rtp = "") } }
 
     /** Abre el reproductor mkxp-z (com.hatkid.mkxpz) para jugar lo que dejó preparado RgssPrep. */

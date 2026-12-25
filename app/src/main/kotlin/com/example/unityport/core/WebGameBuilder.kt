@@ -56,7 +56,7 @@ class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
             has { it.endsWith(".pck") } -> "Godot"
             has { it.contains("renpy/") || it.endsWith(".rpa") || it.endsWith(".rpyc") } -> "Ren'Py"
             has { it.endsWith(".xp3") } -> "Kirikiri / KAG"
-            has { it.endsWith("data.wolf") || it.contains("basicdata/") } -> "Wolf RPG Editor"
+            has { it.endsWith("data.wolf") || it.endsWith("basicdata/game.dat") || it.endsWith("basicdata/commonevent.dat") || it.contains("/mapdata/") && it.endsWith(".mps") } -> "Wolf RPG Editor (necesita un reproductor propio, por ejemplo Wolfrium)"
             has { it.endsWith(".swf") } -> "Flash (SWF)"
             else -> null
         }

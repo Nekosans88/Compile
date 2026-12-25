@@ -61,7 +61,16 @@ class PortWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
                 val unsupported = web.unsupportedEngine()
                 web.release()
                 if (unsupported != null && unsupported.contains("mkxp-z")) {
-                    // RPG Maker XP/VX/Ace: no hay APK; se prepara el juego para el reproductor mkxp-z.
+                    // RPG Maker XP/VX/Ace: APK propio con el motor mkxp-z; si no hay motor, se prepara la carpeta para mkxp-z.
+                    val tprefs = applicationContext.getSharedPreferences("templates", 0)
+                    if (tprefs.getBoolean("rgss_apk", true) && RgssApkBuilder.findEngine(applicationContext) != null) {
+                        progress(3, "RPG Maker XP/VX/Ace detectado: creando APK con mkxp-z")
+                        val rb = RgssApkBuilder(applicationContext, qcfg)
+                        val rgssApk = rb.build(progress)
+                        val out = rb.warning?.let { workDataOf(KEY_APK to rgssApk.path, KEY_NOTE to it) }
+                            ?: workDataOf(KEY_APK to rgssApk.path)
+                        return@withContext Result.success(out)
+                    }
                     progress(3, "RPG Maker XP/VX/Ace detectado: preparando para mkxp-z")
                     val note = RgssPrep(applicationContext, qcfg).run(progress)
                     return@withContext Result.success(workDataOf(KEY_NOTE to note))

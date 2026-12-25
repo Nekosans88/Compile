@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Environment
 import androidx.documentfile.provider.DocumentFile
 import java.io.File
+import java.io.InputStream
 import java.util.zip.ZipFile
 
 /**
@@ -124,6 +125,80 @@ class RgssPrep(private val ctx: Context, private val cfg: PortConfig) {
             }
         } finally {
             tmp.delete()
+        }
+    }
+
+    // ---------- reutilizable por el constructor de APK ----------
+    /** Recorre los archivos del juego (carpeta o ZIP): ruta relativa y una función que abre un flujo nuevo. */
+    internal fun forEachGameFile(action: (String, () -> InputStream) -> Unit): Int {
+        if (!cfg.sourceIsZip) {
+            val root = DocumentFile.fromTreeUri(ctx, Uri.parse(cfg.gameTreeUri)) ?: return 0
+            val gameRoot = findGameRoot(root) ?: return 0
+            var n = 0
+            fun walk(d: DocumentFile, rel: String) {
+                for (f in d.listFiles()) {
+                    val name = f.name ?: continue
+                    val r = if (rel.isEmpty()) name else "$rel/$name"
+                    if (f.isDirectory) walk(f, r) else { action(r) { ctx.contentResolver.openInputStream(f.uri)!! }; n++ }
+                }
+            }
+            walk(gameRoot, "")
+            return n
+        }
+        val tmp = File(ctx.cacheDir, "rgss_src.zip")
+        ctx.contentResolver.openInputStream(Uri.parse(cfg.gameTreeUri))!!.use { i -> tmp.outputStream().use { i.copyTo(it) } }
+        try {
+            return ZipFile(tmp).use { zf ->
+                val names = zf.entries().asSequence().filter { !it.isDirectory }.map { it.name.replace('\\', '/') }.toList()
+                val prefixes = names.mapNotNull { n -> SCRIPTS.matchEntire(n)?.groupValues?.get(1) } +
+                    names.mapNotNull { n -> ARCHIVE.matchEntire(n)?.groupValues?.get(1) } +
+                    names.mapNotNull { n -> INI.matchEntire(n)?.groupValues?.get(1) }
+                val prefix = prefixes.minByOrNull { it.length } ?: return@use 0
+                var count = 0
+                zf.entries().asSequence().filter { !it.isDirectory }.forEach { e ->
+                    val n = e.name.replace('\\', '/')
+                    if (!n.startsWith(prefix)) return@forEach
+                    action(n.removePrefix(prefix)) { zf.getInputStream(e) }
+                    count++
+                }
+                count
+            }
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    /** Recorre la carpeta RTP elegida por el usuario (la que contiene Graphics y Audio). */
+    internal fun forEachRtpFile(uri: Uri, rtp: String, action: (String, () -> InputStream) -> Unit): Int {
+        val tree = DocumentFile.fromTreeUri(ctx, uri) ?: return 0
+        var n = 0
+        fun walk(d: DocumentFile, rel: String) {
+            for (f in d.listFiles()) {
+                val name = f.name ?: continue
+                val r = if (rel.isEmpty()) name else "$rel/$name"
+                if (f.isDirectory) walk(f, r) else { action(r) { ctx.contentResolver.openInputStream(f.uri)!! }; n++ }
+            }
+        }
+        walk(pickRtpRoot(tree, rtp), "")
+        return n
+    }
+
+    /** Igual que rtpName pero a partir del texto de Game.ini y de las rutas del juego (sin copiarlo a disco). */
+    internal fun rtpNameFor(iniText: String?, rels: Collection<String>): String? {
+        if (iniText != null) {
+            val lines = iniText.lines()
+            for (key in listOf("RTP", "RTP1")) {
+                val v = lines.firstOrNull { it.trim().startsWith("$key=", true) }?.substringAfter('=')?.trim()
+                if (!v.isNullOrEmpty()) return v
+            }
+            return null
+        }
+        val low = rels.map { it.lowercase() }
+        return when {
+            low.any { it.endsWith(".rvdata2") || it.endsWith(".rgss3a") } -> "RPGVXAce"
+            low.any { it.endsWith(".rvdata") || it.endsWith(".rgss2a") } -> "RPGVX"
+            low.any { it.endsWith(".rxdata") || it.endsWith(".rgssad") } -> "Standard"
+            else -> null
         }
     }
 
