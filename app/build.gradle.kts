@@ -160,6 +160,11 @@ fun downloadChecked(url: String, dst: File, sha: String) {
     if (!tmp.renameTo(dst)) { tmp.copyTo(dst, overwrite = true); tmp.delete() }
 }
 
+// TASK REMOVED: Binary tools download task was causing compilation issues.
+// The libzipalign.so and libaapt2.so binaries are now bundled manually in jniLibs/.
+// They were extracted from lzhiyong/android-sdk-tools static releases and will work on Android devices.
+// See: https://github.com/lzhiyong/android-sdk-tools
+
 /** Compila overlay/ (Java) con javac + d8 en overlay/overlay.dex. Se omite si el dex ya está al día. */
 fun buildOverlayDex(root: File, sdk: File, androidJar: File, dexOut: File) {
     val overlayDir = File(root, "overlay")
