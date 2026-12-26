@@ -5,14 +5,24 @@ import android.os.Build
 import java.io.File
 import java.util.zip.ZipFile
 
-object Abi {
-    /** ABI preferida del teléfono entre las soportadas por la app. */
-    val primary: String = Build.SUPPORTED_ABIS.firstOrNull { it == "arm64-v8a" || it == "armeabi-v7a" } ?: "arm64-v8a"
-    val is64: Boolean get() = primary == "arm64-v8a"
-}
-
 object Tools {
+    /** Directorio donde Android pone las librerías nativas (después de extraer de jniLibs/). */
     fun dir(ctx: Context) = File(ctx.applicationInfo.nativeLibraryDir)
+
+    /** Forzar extracción de libzipalign.so a nativeLibraryDir al iniciar la app.
+     *  En Android 10+ SELinux bloquea ejecutar desde filesDir, así que forzamos
+     *  que Android extraiga la librería de jniLibs/ a nativeLibraryDir con permisos +x.
+     */
+    fun forceZipalignExtraction(ctx: Context): Boolean {
+        try {
+            // Cargar la librería fuerza a Android a extraerla de jniLibs/ a nativeLibraryDir con +x permissions
+            java.lang.System.loadLibrary("zipalign")
+            return true
+        } catch (e: UnsatisfiedLinkError) {
+            // La librería no está empaquetada como native library; usar fallback
+            return false
+        }
+    }
 
     /** Extrae el binario desde el APK (jniLibs/) a filesDir y lo hace ejecutable. */
     fun extractLib(ctx: Context, lib: String): File {
@@ -32,10 +42,12 @@ object Tools {
         return target
     }
 
-    /** Devuelve la ruta al binario, extrayéndolo del APK si no está en nativeLibraryDir. */
+    /** Devuelve la ruta al binario, priorizando nativeLibraryDir (donde Android extrae de jniLibs/). */
     fun binaryPath(ctx: Context, lib: String): String {
         val f = File(dir(ctx), lib)
-        return if (f.exists()) f.path else extractLib(ctx, lib).path
+        if (f.exists()) return f.path
+        // Intentar extraer desde el APK como fallback
+        return extractLib(ctx, lib).path
     }
 
     /** True si el binario existe y el sistema puede lanzarlo (no importa su código de salida). */
@@ -51,6 +63,12 @@ object Tools {
             p.inputStream.readBytes(); p.waitFor(); true
         }
     } catch (e: Exception) { false }
+}
+
+/** ABI preferida del teléfono entre las soportadas por la app. */
+object Abi {
+    val primary: String = Build.SUPPORTED_ABIS.firstOrNull { it == "arm64-v8a" || it == "armeabi-v7a" } ?: "arm64-v8a"
+    val is64: Boolean get() = primary == "arm64-v8a"
 }
 
 /** Deja en el APK creado solo las librerías nativas de la arquitectura que usa este teléfono. */
