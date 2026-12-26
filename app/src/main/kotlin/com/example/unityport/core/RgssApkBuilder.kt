@@ -166,7 +166,7 @@ class RgssApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
 
         progress(85, "Alineando (zipalign)")
         val aligned = File(work, "aligned.apk")
-        run(listOf(File(Tools.dir(ctx), "libzipalign.so").path, "-p", "-f", "4", unsigned.path, aligned.path))
+        run(listOf(Tools.binaryPath(ctx, "libzipalign.so"), "-p", "-f", "4", unsigned.path, aligned.path))
         progress(92, "Firmando (v1+v2+v3)")
         val signed = File(ctx.filesDir, "out/$pkg.apk").apply { parentFile!!.mkdirs() }
         ApkSigning.sign(aligned, signed)

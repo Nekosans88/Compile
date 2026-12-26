@@ -272,7 +272,7 @@ class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
             val toSign = if (base != null) {
                 progress(70, "Alineando (zipalign)")
                 val aligned = File(work, "aligned.apk")
-                run(listOf(File(Tools.dir(ctx), "libzipalign.so").path, "-p", "-f", "4", unsigned.path, aligned.path))
+                run(listOf(Tools.binaryPath(ctx, "libzipalign.so"), "-p", "-f", "4", unsigned.path, aligned.path))
                 aligned
             } else unsigned
 
@@ -307,7 +307,7 @@ class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
   </application>
 </manifest>""")
         val androidJar = File(ctx.filesDir, "android.jar").also { if (!it.exists()) ctx.assets.open("android.jar").use { i -> it.outputStream().use { o -> i.copyTo(o) } } }
-        val aapt = File(Tools.dir(ctx), "libaapt2.so").path
+        val aapt = Tools.binaryPath(ctx, "libaapt2.so")
         val out = File(dir, "base.apk")
         val cmd = mutableListOf(aapt, "link", "-o", out.path, "--manifest", xml.path, "-I", androidJar.path,
             "--min-sdk-version", "24", "--target-sdk-version", "34")

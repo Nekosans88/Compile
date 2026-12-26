@@ -3,6 +3,7 @@ package com.example.unityport.core
 import android.content.Context
 import android.os.Build
 import java.io.File
+import java.util.zip.ZipFile
 
 object Abi {
     /** ABI preferida del teléfono entre las soportadas por la app. */
@@ -13,11 +14,40 @@ object Abi {
 object Tools {
     fun dir(ctx: Context) = File(ctx.applicationInfo.nativeLibraryDir)
 
+    /** Extrae el binario desde el APK (jniLibs/) a filesDir y lo hace ejecutable. */
+    fun extractLib(ctx: Context, lib: String): File {
+        val target = File(ctx.filesDir, lib)
+        if (target.exists() && target.length() > 0) return target
+        val abi = Abi.primary
+        val entry = "lib/$abi/$lib"
+        val apkPath = ctx.applicationInfo.sourceDir
+        ZipFile(apkPath).use { z ->
+            val e = z.getEntry(entry) ?: throw IllegalStateException("Binario $lib no encontrado en APK para $abi")
+            z.getInputStream(e).use { src ->
+                target.outputStream().use { dst -> src.copyTo(dst) }
+            }
+        }
+        target.setExecutable(true)
+        target.setReadable(true)
+        return target
+    }
+
+    /** Devuelve la ruta al binario, extrayéndolo del APK si no está en nativeLibraryDir. */
+    fun binaryPath(ctx: Context, lib: String): String {
+        val f = File(dir(ctx), lib)
+        return if (f.exists()) f.path else extractLib(ctx, lib).path
+    }
+
     /** True si el binario existe y el sistema puede lanzarlo (no importa su código de salida). */
     fun runnable(ctx: Context, lib: String, vararg args: String): Boolean = try {
         val f = File(dir(ctx), lib)
-        if (!f.exists()) false else {
+        if (f.exists()) {
             val p = ProcessBuilder(listOf(f.path) + args).redirectErrorStream(true).start()
+            p.inputStream.readBytes(); p.waitFor(); true
+        } else {
+            // Intentar extraer desde el APK (jniLibs/)
+            val extracted = extractLib(ctx, lib)
+            val p = ProcessBuilder(listOf(extracted.path) + args).redirectErrorStream(true).start()
             p.inputStream.readBytes(); p.waitFor(); true
         }
     } catch (e: Exception) { false }

@@ -33,7 +33,7 @@ class ApkRepacker(private val ctx: Context, private val cfg: PortConfig) {
         }
     }
 
-    private val nativeDir get() = File(ctx.applicationInfo.nativeLibraryDir)
+    private val binaryPath get() = Tools.binaryPath(ctx, "libzipalign.so")
 
     fun build(progress: (Int, String) -> Unit): File {
         val work = File(ctx.filesDir, "work").apply { deleteRecursively(); mkdirs() }
@@ -88,7 +88,7 @@ class ApkRepacker(private val ctx: Context, private val cfg: PortConfig) {
 
         progress(70, "Alineando (zipalign)")
         val aligned = File(work, "aligned.apk")
-        run(listOf(File(nativeDir, "libzipalign.so").path, "-p", "-f", "4", unsigned.path, aligned.path))
+        run(listOf(binaryPath, "-p", "-f", "4", unsigned.path, aligned.path))
 
         progress(85, "Firmando (v1+v2+v3)")
         val signed = File(ctx.filesDir, "out/$outPkg.apk").apply { parentFile!!.mkdirs() }
