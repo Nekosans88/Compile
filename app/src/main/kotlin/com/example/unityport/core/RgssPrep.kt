@@ -55,10 +55,22 @@ class RgssPrep(private val ctx: Context, private val cfg: PortConfig) {
             walk(gameRoot, "")
             return n
         }
-        val tmp = File(ctx.cacheDir, "rgss_src.zip")
-        ctx.contentResolver.openInputStream(Uri.parse(cfg.gameTreeUri))!!.use { i -> tmp.outputStream().use { i.copyTo(it) } }
+        // Copia propia de esta compilación, en filesDir (no en cacheDir): otra compilación no la borra
+        // y el sistema no limpia la caché mientras se lee.
+        val dir = File(ctx.filesDir, "tmp").apply { mkdirs() }
+        val cutoff = System.currentTimeMillis() - 24L * 3600_000
+        dir.listFiles()?.forEach { f -> if (f.lastModified() < cutoff) runCatching { f.delete() } }
+        val tmp = File.createTempFile("rgss_src_", ".zip", dir)
         try {
-            return ZipFile.builder().setFile(tmp).get().use { zf ->
+            val src = ctx.contentResolver.openInputStream(Uri.parse(cfg.gameTreeUri))
+                ?: error("No se pudo abrir el ZIP del juego. Vuelve a elegirlo.")
+            src.use { i -> tmp.outputStream().use { i.copyTo(it) } }
+            val zf = try {
+                ZipFile.builder().setFile(tmp).get()
+            } catch (e: Exception) {
+                throw IllegalStateException("No se pudo leer el ZIP del juego. Vuelve a elegirlo o descomprímelo en una carpeta.", e)
+            }
+            return zf.use { zf ->
                 val entries = zf.entries.asSequence().filter { e -> !e.isDirectory }.toList()
                 val names = entries.map { e -> e.name.replace('\\', '/') }
                 val prefixes = names.mapNotNull { n -> SCRIPTS.matchEntire(n)?.groupValues?.get(1) } +

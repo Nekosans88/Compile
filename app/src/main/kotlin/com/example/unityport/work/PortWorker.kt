@@ -40,6 +40,8 @@ class PortWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
             setProgress(workDataOf(KEY_PCT to 2, KEY_MSG to "Analizando juego"))
             val an = UnityAnalyzer(applicationContext)
             val progress = { pct: Int, msg: String ->
+                // Si el usuario lanzó otra compilación, esta se corta en el siguiente aviso.
+                if (isStopped) throw java.util.concurrent.CancellationException("Compilación reemplazada")
                 setForegroundAsync(foreground(pct, msg)); setProgressAsync(workDataOf(KEY_PCT to pct, KEY_MSG to msg)); Unit
             }
             if (qcfg.quality != cfg.quality) progress(3, "Calidad ajustada a ${qcfg.quality.name} para este teléfono")

@@ -38,15 +38,20 @@ class RgssApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
         }
 
         /** APK del motor incluido en la app; se extrae a la carpeta interna una sola vez. */
+        @Synchronized
         fun findEngine(ctx: Context): File? {
             val name = bundledAsset(ctx) ?: return null
             val out = File(ctx.filesDir, "engines/$name")
             if (out.exists() && out.length() > 0) return out
             return try {
                 out.parentFile?.mkdirs()
-                val tmp = File(out.path + ".part")
-                ctx.assets.open("engine/$name").use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
-                if (!tmp.renameTo(out)) { tmp.copyTo(out, overwrite = true); tmp.delete() }
+                val tmp = File.createTempFile("engine_", ".part", out.parentFile)
+                try {
+                    ctx.assets.open("engine/$name").use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
+                    if (!tmp.renameTo(out)) { tmp.copyTo(out, overwrite = true) }
+                } finally {
+                    if (tmp.exists()) tmp.delete()
+                }
                 out
             } catch (e: Exception) { null }
         }
@@ -73,7 +78,10 @@ class RgssApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
         require(validate(engine)) { "El APK del motor no es válido (falta libmkxp-z.so)." }
 
         val pkg = cfg.packageName
-        val work = File(ctx.filesDir, "work_rgss").apply { deleteRecursively(); mkdirs() }
+        // Carpeta de trabajo propia de esta compilación: dos ejecuciones no se borran archivos entre sí.
+        val workRoot = File(ctx.filesDir, "work_rgss").apply { mkdirs() }
+        val work = File.createTempFile("run_", "", workRoot).apply { delete(); mkdirs() }
+        try {
         val prep = RgssPrep(ctx, cfg)
         val unsigned = File(work, "unsigned.apk")
         val digest = MessageDigest.getInstance("SHA-256")
@@ -164,12 +172,23 @@ class RgssApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
 
         progress(85, "Alineando (zipalign)")
         val aligned = File(work, "aligned.apk")
-                    ZipAligner.align(File(unsigned.path), File(aligned.path))
+        ZipAligner.align(File(unsigned.path), File(aligned.path))
         progress(92, "Firmando (v1+v2+v3)")
-        val signed = File(ctx.filesDir, "out/$pkg.apk").apply { parentFile!!.mkdirs() }
+        val outDir = File(ctx.filesDir, "out").apply { mkdirs() }
+        // Nombre único: una compilación vieja que siga viva no puede pisar este APK.
+        val signed = File(outDir, "${pkg}_${System.currentTimeMillis()}.apk")
         ApkSigning.sign(aligned, signed)
+        outDir.listFiles()?.forEach { f ->
+            if (f != signed && f.name.startsWith("${pkg}_") && f.name.endsWith(".apk")) runCatching { f.delete() }
+        }
         progress(100, "APK listo")
         return signed
+        } finally {
+            runCatching { work.deleteRecursively() }
+            // Restos de compilaciones interrumpidas hace más de un día.
+            val cutoff = System.currentTimeMillis() - 24L * 3600_000
+            workRoot.listFiles()?.forEach { d -> if (d != work && d.lastModified() < cutoff) runCatching { d.deleteRecursively() } }
+        }
     }
 
     private fun tick(name: String, progress: (Int, String) -> Unit) {

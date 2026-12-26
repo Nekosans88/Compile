@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.work.ExistingWorkPolicy
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.example.unityport.core.*
@@ -198,7 +199,8 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
         val cfg = PortConfig(gameTreeUri = s.treeUri.toString(), packageName = pkg, appName = s.name, iconUri = s.iconUri?.toString(),
             sourceIsApk = s.sourceIsApk, sourceIsZip = s.sourceIsZip, quality = s.quality, buttons = s.buttons)
         val req = PortWorker.request(Json.encodeToString(PortConfig.serializer(), cfg))
-        wm.enqueue(req)
+        // Una sola compilación activa: si quedó una vieja (app cerrada a medias), se reemplaza.
+        wm.enqueueUniqueWork("unityport-build", ExistingWorkPolicy.REPLACE, req)
         _s.update { it.copy(running = true, error = null, apk = null, note = null, pct = 0) }
         viewModelScope.launch {
             wm.getWorkInfoByIdFlow(req.id).filterNotNull().collect { w ->
