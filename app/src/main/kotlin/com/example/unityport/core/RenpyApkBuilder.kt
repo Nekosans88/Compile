@@ -34,9 +34,20 @@ class RenpyApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
             "assets/x-game/" + rel.split('/').filter { it.isNotEmpty() }.joinToString("/") { "x-$it" }
 
         internal fun keepTemplateEntry(name: String, targetAbi: String?): Boolean {
-            if (name.startsWith("META-INF/") || name == "AndroidManifest.xml" || name == "resources.arsc") return false
+            if (isSignatureEntry(name) || name == "AndroidManifest.xml" || name == "resources.arsc") return false
             if (name.startsWith("assets/x-game/") || name.startsWith("assets/game/")) return false
             return NativeAbis.keep(name, targetAbi)
+        }
+
+        /** Archivos de firma de META-INF: se quitan para firmar de nuevo. El resto de META-INF
+         *  (por ejemplo META-INF/services, que usan algunas librerías) se conserva. */
+        internal fun isSignatureEntry(name: String): Boolean {
+            if (!name.startsWith("META-INF/")) return false
+            val rest = name.removePrefix("META-INF/")
+            if (rest.contains('/')) return false
+            val up = rest.uppercase()
+            return up == "MANIFEST.MF" || up.startsWith("SIG-") || up.endsWith(".SF") ||
+                up.endsWith(".RSA") || up.endsWith(".DSA") || up.endsWith(".EC")
         }
     }
 

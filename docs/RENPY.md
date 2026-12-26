@@ -12,7 +12,9 @@ compiló. Por eso el APK se arma con una **plantilla del motor**: el APK de un j
 3. Copia de la plantilla el motor (`lib/<abi>/librenpython.so`, `classes*.dex`, `assets/private.mp3` y
    `assets/x-renpy/x-common`), cambia el paquete en el manifiesto y en `resources.arsc`, y pone el nombre elegido.
 4. Copia el juego a `assets/x-game/...`. Ren'Py espera cada segmento con el prefijo `x-`
-   (por ejemplo `game/images/bg.png` → `assets/x-game/x-images/x-bg.png`).
+   (por ejemplo `game/images/bg.png` → `assets/x-game/x-images/x-bg.png`). Los `.rpa` se
+   descomprimen y su contenido se copia como archivos sueltos: Ren'Py para Android no lee los
+   `.rpa` que están dentro del APK (solo lee archivos sueltos).
 5. Deja solo las librerías nativas de la arquitectura del teléfono, alinea y firma.
 
 El primer arranque lo hace el propio motor: extrae su parte interna (`private.mp3`) a la carpeta privada y lee el
@@ -30,7 +32,9 @@ juego directamente del APK. No hace falta instalar otra app ni copiar el juego a
 - Debe ser una **distribución compilada** (la que se hace con "Build Distributions" en Ren'Py): `game/` con
   `.rpyc` o `.rpa`. Los proyectos con solo `.rpy` no se pueden compilar en el teléfono y se rechazan con un aviso.
 - Los archivos `.rpy` de la distribución no se copian (Ren'Py no puede escribir `.rpyc` dentro del APK).
-- Los `.rpa` y medios se guardan sin comprimir en el APK para que el motor los lea rápido.
+- Los `.rpa` se descomprimen al crear el APK (RPA-3.0, RPA-2.0 y RPA-1.0); su contenido se copia
+  como archivos sueltos. Los medios y `.rpyc` se guardan sin comprimir en el APK para que el motor
+  los lea rápido.
 
 ## Límites
 - El icono es el de la plantilla; no se cambia (como en los APK de RGSS).

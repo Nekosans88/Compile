@@ -1,236 +1,185 @@
 package com.example.unityport.core
 
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.OutputStream
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.nio.charset.StandardCharsets
 import java.io.RandomAccessFile
+import java.nio.charset.StandardCharsets
 
 /**
- * Implementación pura en Kotlin del algoritmo zipalign.
- * Alinea los datos sin comprimir de un archivo ZIP/APK a los límites especificados.
- * Elimina la dependencia del binario nativo libzipalign.so, que Android no extrae
- * de jniLibs/ por ser un ejecutable ELF estático (ET_EXEC) y no una librería compartida.
+ * Implementación pura en Kotlin de zipalign (equivalente a `zipalign -P 16 -f 4`).
+ * Alarga el campo "extra" de la cabecera local para que los datos sin comprimir queden
+ * alineados: 4 bytes en general (resources.arsc, etc.) y 16384 bytes (16 KiB) en los .so,
+ * que es lo que Android necesita para cargarlos directamente del APK.
  *
- * Basado en: https://github.com/iyxan23/zipalign-java (licencia MIT)
+ * No depende del binario nativo libzipalign.so: Android no extrae de jniLibs/ los
+ * ejecutables ELF estáticos (ET_EXEC).
+ *
+ * Basado en la idea de https://github.com/iyxan23/zipalign-java (licencia MIT).
  */
 object ZipAligner {
 
-    private const val MAX_EOCD_LOOKUP = 0xffff + 22
+    private const val EOCD_SIG = 0x06054b50
+    private const val CD_SIG = 0x02014b50
+    private const val MAX_EOCD_LOOKUP = 0xFFFF + 22
 
     /**
-     * Alinea un APK a 4 bytes (general) y 16384 bytes (.so), equivalente a
-     * `zipalign -p -f 4 input output`.
+     * Alinea un APK a 4 bytes (general) y 16384 bytes (.so sin comprimir).
      */
     fun align(input: File, output: File, alignment: Int = 4, soFileAlignment: Int = 16384) {
-        val raf = RandomAccessFile(input, "r")
-        try {
-            output.outputStream().use { out ->
+        RandomAccessFile(input, "r").use { raf ->
+            BufferedOutputStream(output.outputStream(), 1 shl 16).use { out ->
                 alignZip(raf, out, alignment, soFileAlignment)
             }
-        } finally {
-            raf.close()
         }
     }
 
-    private fun alignZip(file: RandomAccessFile, out: OutputStream, alignment: Int, soFileAlignment: Int) {
-        val fileLength = file.length()
+    private class CdEntry(
+        val cdPos: Long,
+        val fileOffset: Long,
+        val method: Int,
+        val nameLen: Int,
+        val name: String
+    )
 
-        // Find EOCD
-        val seekStart: Long
-        val readAmount: Int
-        if (fileLength > MAX_EOCD_LOOKUP) {
-            seekStart = fileLength - MAX_EOCD_LOOKUP
-            readAmount = MAX_EOCD_LOOKUP
-        } else {
-            seekStart = 0
-            readAmount = fileLength.toInt()
+    private class Alignment(
+        val alignAmount: Int,
+        val extraLenPos: Long,     // offset del campo "extra length" en la cabecera local
+        val newExtraLen: Int,
+        val nameAndExtraLen: Int   // nombre + campo extra original en la cabecera local
+    )
+
+    private class OffsetPatch(val pos: Long, val newOffset: Long)
+
+    private fun u16(b: ByteArray, off: Int): Int =
+        (b[off].toInt() and 0xFF) or ((b[off + 1].toInt() and 0xFF) shl 8)
+
+    private fun i32(b: ByteArray, off: Int): Int =
+        u16(b, off) or (u16(b, off + 2) shl 16)
+
+    private fun u32(b: ByteArray, off: Int): Long = i32(b, off).toLong() and 0xFFFFFFFFL
+
+    private fun alignZip(raf: RandomAccessFile, out: OutputStream, alignment: Int, soFileAlignment: Int) {
+        val fileLength = raf.length()
+        if (fileLength < 22) throw IllegalArgumentException("El APK está vacío o dañado")
+
+        // 1. Buscar el registro EOCD (firma PK\x05\x06) al final del archivo.
+        val readAmount = minOf(fileLength, MAX_EOCD_LOOKUP.toLong()).toInt()
+        val start = fileLength - readAmount
+        val buf = ByteArray(readAmount)
+        raf.seek(start)
+        raf.readFully(buf)
+        var eocd = -1L
+        for (i in readAmount - 22 downTo 0) {
+            if (i32(buf, i) != EOCD_SIG) continue
+            val commentLen = u16(buf, i + 20)
+            if (i + 22 + commentLen == readAmount) { eocd = start + i; break }
+            if (eocd < 0 && i + 22 + commentLen < readAmount) eocd = start + i
+        }
+        if (eocd < 0) throw IllegalArgumentException("No se encontró el final del ZIP (EOCD)")
+
+        raf.seek(eocd + 10)
+        val eocdRest = ByteArray(10)
+        raf.readFully(eocdRest)
+        val cdSize = u32(eocdRest, 2)
+        val cdOffset = u32(eocdRest, 6)
+        if (cdOffset == 0xFFFFFFFFL || cdSize == 0xFFFFFFFFL) {
+            throw IllegalArgumentException("APK demasiado grande (ZIP64 no soportado)")
+        }
+        if (cdOffset + cdSize > eocd) throw IllegalArgumentException("Directorio central del ZIP inválido")
+
+        // 2. Leer las entradas del directorio central.
+        val entries = ArrayList<CdEntry>()
+        val cdEnd = cdOffset + cdSize
+        raf.seek(cdOffset)
+        val head = ByteArray(46)
+        while (raf.filePointer + 46 <= cdEnd) {
+            val cdPos = raf.filePointer
+            raf.readFully(head)
+            if (i32(head, 0) != CD_SIG) {
+                throw IllegalArgumentException("Entrada de directorio central inválida en $cdPos")
+            }
+            val method = u16(head, 10)
+            val nameLen = u16(head, 28)
+            val extraLen = u16(head, 30)
+            val commentLen = u16(head, 32)
+            val fileOffset = u32(head, 42)
+            val nameBytes = ByteArray(nameLen)
+            raf.readFully(nameBytes)
+            entries.add(CdEntry(cdPos, fileOffset, method, nameLen, String(nameBytes, StandardCharsets.UTF_8)))
+            raf.seek(cdPos + 46L + nameLen + extraLen + commentLen)
         }
 
-        val eocdBuf = ByteArray(readAmount)
-        file.seek(file.length() - readAmount)
-        file.readFully(eocdBuf)
-
-        var eocdPosition = -1L
-        for (i in readAmount - 4 downTo 0) {
-            if ((eocdBuf[i].toInt() and 0xFF) == 0x50 &&
-                (eocdBuf[i + 1].toInt() and 0xFF) == 0x4B &&
-                (eocdBuf[i + 2].toInt() and 0xFF) == 0x05 &&
-                (eocdBuf[i + 3].toInt() and 0xFF) == 0x06
-            ) {
-                eocdPosition = file.length() - readAmount + i - 4
-                break
+        // 3. Calcular los rellenos en orden de offset local (así el desplazamiento acumulado es válido).
+        val alignments = ArrayList<Alignment>()
+        val patches = ArrayList<OffsetPatch>()
+        var shift = 0L
+        for (e in entries.sortedBy { it.fileOffset }) {
+            if (shift != 0L) patches.add(OffsetPatch(e.cdPos + 42, e.fileOffset + shift))
+            if (e.method != 0) continue // solo datos sin comprimir necesitan alinearse
+            val lensPos = e.fileOffset + 26
+            if (lensPos + 4 > fileLength) throw IllegalArgumentException("Cabecera local inválida en ${e.name}")
+            raf.seek(lensPos)
+            val lens = ByteArray(4)
+            raf.readFully(lens)
+            val localNameLen = u16(lens, 0)
+            val localExtraLen = u16(lens, 2)
+            val dataPos = e.fileOffset + 30L + localNameLen + localExtraLen + shift
+            val align = if (soFileAlignment > 0 && e.name.endsWith(".so")) soFileAlignment else alignment
+            val wrong = (dataPos % align).toInt()
+            val add = if (wrong == 0) 0 else align - wrong
+            if (add != 0) {
+                val newExtraLen = localExtraLen + add
+                if (newExtraLen > 0xFFFF) throw IllegalArgumentException("Campo extra demasiado grande en ${e.name}")
+                alignments.add(Alignment(add, e.fileOffset + 28, newExtraLen, localNameLen + localExtraLen))
+                shift += add
             }
         }
-        if (eocdPosition == -1L) throw IllegalArgumentException("No EOCD found")
 
-        file.seek(eocdPosition + 10)
-        val buf = ByteArray(10)
-        file.read(buf)
-        val eocdBuffer = ByteBuffer.wrap(buf).order(ByteOrder.LITTLE_ENDIAN)
-        val totalEntries = eocdBuffer.short.toInt() and 0xFFFF
-        val centralDirSize = eocdBuffer.int.toLong() and 0xFFFFFFFFL
-        val centralDirOffset = eocdBuffer.int.toLong() and 0xFFFFFFFFL
-
-        val neededAlignments = mutableListOf<Alignment>()
-        val shifts = mutableListOf<FileOffsetShift>()
-        var shiftAmount = 0
-
-        file.seek(centralDirOffset)
-        val entry = ByteArray(46)
-
-        for (ei in 0 until totalEntries) {
-            val entryStart = file.filePointer
-            file.read(entry)
-            val entryBuffer = ByteBuffer.wrap(entry).order(ByteOrder.LITTLE_ENDIAN)
-
-            if (entryBuffer.int != 0x02014b50) {
-                throw IllegalArgumentException("Bad central dir entry at $entryStart")
-            }
-
-            val fileNameLen = entryBuffer.getShort(28).toInt() and 0xFFFF
-            val extraFieldLen = entryBuffer.getShort(30).toInt() and 0xFFFF
-            val commentLen = entryBuffer.getShort(32).toInt() and 0xFFFF
-            var fileOffset = entryBuffer.getInt(42).toLong() and 0xFFFFFFFFL
-
-            if (shiftAmount != 0) {
-                shifts.add(FileOffsetShift(entryStart + 42, fileOffset + shiftAmount))
-            }
-
-            var soAligned = false
-
-            // Check if .so file
-            if (soFileAlignment != 0 && fileNameLen > 0) {
-                val filenameBytes = ByteArray(fileNameLen)
-                file.read(filenameBytes)
-                val filename = String(filenameBytes, StandardCharsets.UTF_8)
-                if (filename.endsWith(".so")) {
-                    file.seek(fileOffset + 26)
-                    val lengths = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
-                    file.read(lengths.array())
-                    val lBuf = UnsignedBuffer(lengths)
-                    val fnLen = lBuf.getUShort()
-                    val efLen = lBuf.getUShort()
-
-                    val dataPos = fileOffset + 30 + fnLen + efLen + shiftAmount
-                    val wrongOffset = (dataPos % soFileAlignment).toInt()
-                    val alignAmount = if (wrongOffset == 0) 0 else (soFileAlignment - wrongOffset)
-                    shiftAmount += alignAmount
-                    if (alignAmount != 0) {
-                        neededAlignments.add(Alignment(
-                            alignAmount,
-                            fileOffset + 28,
-                            (extraFieldLen + alignAmount).toShort(),
-                            fnLen + efLen
-                        ))
-                    }
-                    soAligned = true
-                }
-            }
-
-            // If uncompressed and not so-aligned, align to general alignment
-            val compressionMethod = entryBuffer.getShort(10).toInt() and 0xFFFF
-            if (compressionMethod == 0 && !soAligned) {
-                file.seek(fileOffset + 26)
-                val lengths = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
-                file.read(lengths.array())
-                val lBuf = UnsignedBuffer(lengths)
-                val fnLen = lBuf.getUShort()
-                val efLen = lBuf.getUShort()
-
-                val dataPos = fileOffset + 30 + fnLen + efLen + shiftAmount
-                val wrongOffset = (dataPos % alignment).toInt()
-                val alignAmount = if (wrongOffset == 0) 0 else (alignment - wrongOffset)
-                shiftAmount += alignAmount
-                if (alignAmount != 0) {
-                    neededAlignments.add(Alignment(
-                        alignAmount,
-                        fileOffset + 28,
-                        (efLen + alignAmount).toShort(),
-                        fnLen + efLen
-                    ))
-                }
-            }
-
-            file.seek(entryStart + 46 + fileNameLen + extraFieldLen + commentLen)
+        // 4. Copiar el archivo aplicando los cambios en orden de posición.
+        alignments.sortBy { it.extraLenPos }
+        patches.sortBy { it.pos }
+        raf.seek(0)
+        for (a in alignments) {
+            check(a.extraLenPos >= raf.filePointer) { "Alineaciones fuera de orden en ${a.extraLenPos}" }
+            passBytes(raf, out, a.extraLenPos - raf.filePointer)
+            out.write(a.newExtraLen and 0xFF)
+            out.write((a.newExtraLen ushr 8) and 0xFF)
+            raf.readFully(ByteArray(2)) // longitud extra original en la cabecera local
+            passBytes(raf, out, a.nameAndExtraLen.toLong())
+            out.write(ByteArray(a.alignAmount)) // relleno: campo extra más largo
         }
-
-        // Stream the aligned zip
-        file.seek(0)
-        if (neededAlignments.isEmpty()) {
-            val buffer = ByteArray(8192)
-            var len: Int
-            while (file.read(buffer).also { len = it } != -1) {
-                out.write(buffer, 0, len)
-            }
-            return
+        for (p in patches) {
+            check(p.pos >= raf.filePointer) { "Offsets del directorio central fuera de orden en ${p.pos}" }
+            passBytes(raf, out, p.pos - raf.filePointer)
+            val v = p.newOffset
+            out.write((v and 0xFF).toInt())
+            out.write(((v ushr 8) and 0xFF).toInt())
+            out.write(((v ushr 16) and 0xFF).toInt())
+            out.write(((v ushr 24) and 0xFF).toInt())
+            raf.readFully(ByteArray(4))
         }
-
-        for (al in neededAlignments) {
-            if (al.extraFieldLenOffset != 0L) {
-                passBytes(file, out, al.extraFieldLenOffset - file.filePointer)
-            }
-            out.write(al.extraFieldLenValue.toInt() and 0xFF)
-            out.write((al.extraFieldLenValue.toInt() ushr 8) and 0xFF)
-            file.readShort() // mirror
-
-            passBytes(file, out, al.extraFieldExtensionOffset.toLong())
-            val padding = ByteArray(al.alignAmount)
-            out.write(padding)
-            out.flush()
-        }
-
-        // Fix file offsets in central directory
-        for (shift in shifts) {
-            passBytes(file, out, shift.eocdhPosition - file.filePointer)
-            val shifted = shift.shiftedFileOffset
-            out.write((shifted and 0xFF).toInt())
-            out.write(((shifted ushr 8) and 0xFF).toInt())
-            out.write(((shifted ushr 16) and 0xFF).toInt())
-            out.write(((shifted ushr 24) and 0xFF).toInt())
-            file.readInt() // mirror
-        }
-
-        // Fix central directory offset in EOCD
-        passBytes(file, out, eocdPosition + 0x10 - file.filePointer)
-        val shiftedCDOffset = centralDirOffset + shiftAmount
-        out.write((shiftedCDOffset and 0xFF).toInt())
-        out.write(((shiftedCDOffset ushr 8) and 0xFF).toInt())
-        out.write(((shiftedCDOffset ushr 16) and 0xFF).toInt())
-        out.write(((shiftedCDOffset ushr 24) and 0xFF).toInt())
-        file.readInt() // mirror
-
-        // Write remaining
-        passBytes(file, out, file.length() - file.filePointer)
+        // EOCD: actualizar el offset del directorio central.
+        passBytes(raf, out, eocd + 16 - raf.filePointer)
+        val newCdOffset = cdOffset + shift
+        out.write((newCdOffset and 0xFF).toInt())
+        out.write(((newCdOffset ushr 8) and 0xFF).toInt())
+        out.write(((newCdOffset ushr 16) and 0xFF).toInt())
+        out.write(((newCdOffset ushr 24) and 0xFF).toInt())
+        raf.readFully(ByteArray(4))
+        passBytes(raf, out, fileLength - raf.filePointer)
+        out.flush()
     }
 
     private fun passBytes(raf: RandomAccessFile, out: OutputStream, len: Long) {
         if (len <= 0) return
-        val buffer = ByteArray(8192)
+        val buffer = ByteArray(1 shl 16)
         var remaining = len
         while (remaining > 0) {
-            val toRead = minOf(remaining, buffer.size.toLong()).toInt()
-            raf.read(buffer, 0, toRead)
-            out.write(buffer, 0, toRead)
-            remaining -= toRead
+            val n = minOf(remaining, buffer.size.toLong()).toInt()
+            raf.readFully(buffer, 0, n)
+            out.write(buffer, 0, n)
+            remaining -= n
         }
-    }
-
-    private data class Alignment(
-        val alignAmount: Int,
-        val extraFieldLenOffset: Long,
-        val extraFieldLenValue: Short,
-        val extraFieldExtensionOffset: Int
-    )
-
-    private data class FileOffsetShift(
-        val eocdhPosition: Long,
-        val shiftedFileOffset: Long
-    )
-
-    private class UnsignedBuffer(private val bb: ByteBuffer) {
-        fun getUShort(): Int = bb.short.toInt() and 0xFFFF
-        fun getUInt(): Long = bb.int.toLong() and 0xFFFFFFFFL
     }
 }

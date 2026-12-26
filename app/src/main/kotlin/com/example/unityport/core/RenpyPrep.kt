@@ -3,8 +3,10 @@ package com.example.unityport.core
 import android.content.Context
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
+import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
 import org.apache.commons.compress.archivers.zip.ZipFile
 import java.io.File
+import java.io.FileInputStream
 import java.io.InputStream
 
 /**
@@ -140,39 +142,89 @@ class RenpyPrep(private val ctx: Context, private val cfg: PortConfig) {
         }
     }
 
-    /** Recorre los archivos del juego: ruta relativa a game/ y una función que abre un flujo nuevo. */
+    /**
+     * Recorre los archivos del juego: ruta relativa a game/ y una función que abre un flujo nuevo.
+     * Los .rpa se descomprimen y su contenido se entrega como archivos sueltos, porque Ren'Py para
+     * Android ignora los .rpa que están dentro del APK. Si un .rpa no se puede leer, se copia tal cual.
+     */
     internal fun forEachGameFile(action: (String, () -> InputStream) -> Unit): Int {
+        val seen = HashSet<String>()
+        var count = 0
+        fun emit(rel: String, open: () -> InputStream) {
+            if (seen.add(rel)) {
+                action(rel, open)
+                count++
+            }
+        }
+        fun rpa(rel: String, tmp: File) {
+            try {
+                val entries = Rpa.read(tmp)
+                if (entries == null) {
+                    emit(rel) { FileInputStream(tmp) }
+                    return
+                }
+                for (e in entries) {
+                    val name = rpaPath(e.name) ?: continue
+                    if (name.endsWith(".rpa", true) || !keepFile(name)) continue
+                    emit(name) { Rpa.open(tmp, e.parts) }
+                }
+            } finally {
+                tmp.delete()
+            }
+        }
+
         val dir = gameDir
         if (dir != null) {
-            var n = 0
+            val rpas = ArrayList<Pair<String, DocumentFile>>()
             fun walk(d: DocumentFile, rel: String) {
                 for (f in d.listFiles()) {
                     val name = f.name ?: continue
                     val r = if (rel.isEmpty()) name else "$rel/$name"
                     if (f.isDirectory) walk(f, r)
                     else if (keepFile(r)) {
-                        action(r) { ctx.contentResolver.openInputStream(f.uri)!! }
-                        n++
+                        if (r.endsWith(".rpa", true)) {
+                            rpas += r to f
+                        } else emit(r) { ctx.contentResolver.openInputStream(f.uri)!! }
                     }
                 }
             }
             walk(dir, "")
-            return n
+            for ((rel, f) in rpas.sortedBy { it.first }) {
+                val tmp = File(ctx.cacheDir, "renpy_rpa.tmp")
+                val ok = ctx.contentResolver.openInputStream(f.uri)?.use { i -> tmp.outputStream().use { i.copyTo(it) }; true } ?: false
+                if (ok) rpa(rel, tmp) else tmp.delete()
+            }
+            return count
         }
         val src = zip ?: return 0
         ZipFile.builder().setFile(src).get().use { zf ->
-            var n = 0
+            val rpas = ArrayList<Pair<String, ZipArchiveEntry>>()
             for (e in zf.entries.asSequence()) {
                 if (e.isDirectory) continue
                 val name = e.name.replace('\\', '/')
                 if (!name.startsWith(zipGame)) continue
                 val rel = name.removePrefix(zipGame)
                 if (!keepFile(rel)) continue
-                action(rel) { zf.getInputStream(e) }
-                n++
+                if (rel.endsWith(".rpa", true)) {
+                    rpas += rel to e
+                } else emit(rel) { zf.getInputStream(e) }
             }
-            return n
+            for ((rel, e) in rpas.sortedBy { it.first }) {
+                val tmp = File(ctx.cacheDir, "renpy_rpa.tmp")
+                zf.getInputStream(e).use { i -> tmp.outputStream().use { i.copyTo(it) } }
+                rpa(rel, tmp)
+            }
+            return count
         }
+    }
+
+    /** Nombre de una entrada de .rpa relativo a game/, o null si no es una ruta segura. */
+    private fun rpaPath(raw: String): String? {
+        if (raw.startsWith("/") || raw.endsWith("/")) return null
+        val rel = raw.replace('\\', '/')
+        val segs = rel.split('/')
+        if (segs.any { it.isEmpty() || it == "." || it == ".." || it.contains(':') }) return null
+        return rel
     }
 
     /** Borra la copia temporal del ZIP. */
