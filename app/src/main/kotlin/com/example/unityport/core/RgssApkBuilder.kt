@@ -71,9 +71,7 @@ class RgssApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
             "El motor mkxp-z no está incluido en esta compilación de UnityPort. " +
                 "Usa el APK que genera GitHub Actions.")
         require(validate(engine)) { "El APK del motor no es válido (falta libmkxp-z.so)." }
-        require(Tools.runnable(ctx, "libzipalign.so")) {
-            "Falta zipalign para esta arquitectura (${Abi.primary}); sin él Android rechaza el APK (resources.arsc).\n\nDiagnóstico:\n${Tools.diagnosticInfo(ctx, "libzipalign.so")}"
-        }
+
         val pkg = cfg.packageName
         val work = File(ctx.filesDir, "work_rgss").apply { deleteRecursively(); mkdirs() }
         val prep = RgssPrep(ctx, cfg)
@@ -166,7 +164,7 @@ class RgssApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
 
         progress(85, "Alineando (zipalign)")
         val aligned = File(work, "aligned.apk")
-        run(listOf(Tools.binaryPath(ctx, "libzipalign.so"), "-p", "-f", "4", unsigned.path, aligned.path))
+                    ZipAligner.align(File(unsigned.path), File(aligned.path))
         progress(92, "Firmando (v1+v2+v3)")
         val signed = File(ctx.filesDir, "out/$pkg.apk").apply { parentFile!!.mkdirs() }
         ApkSigning.sign(aligned, signed)

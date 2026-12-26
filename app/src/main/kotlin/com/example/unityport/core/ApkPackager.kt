@@ -12,7 +12,6 @@ import java.util.zip.*
 
 /** Juego de PC (Mono) -> plantilla Unity Android + datos del juego + overlay -> aapt2 -> zipalign -> apksig. */
 class ApkPackager(private val ctx: Context, private val cfg: PortConfig, private val info: UnityInfo) {
-    private val binaryPath get() = Tools.binaryPath(ctx, "libzipalign.so")
     private val work = File(ctx.filesDir, "work").apply { deleteRecursively(); mkdirs() }
     private val hasOverlay = runCatching { ctx.assets.list("overlay")?.contains("overlay.dex") == true }.getOrDefault(false)
 
@@ -56,7 +55,7 @@ class ApkPackager(private val ctx: Context, private val cfg: PortConfig, private
         }
         progress(70, "Alineando (zipalign)")
         val aligned = File(work, "aligned.apk")
-        run(listOf(Tools.binaryPath(ctx, "libzipalign.so"), "-p", "-f", "4", unsigned.path, aligned.path))
+                    ZipAligner.align(File(unsigned.path), File(aligned.path))
 
         progress(85, "Firmando (v1+v2+v3)")
         val signed = File(ctx.filesDir, "out/${cfg.packageName}.apk").apply { parentFile!!.mkdirs() }

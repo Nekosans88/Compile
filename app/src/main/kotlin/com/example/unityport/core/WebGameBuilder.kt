@@ -210,7 +210,7 @@ class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
             val buttons = if (cfg.buttons == Presets.UNITY) (if (kind == WebKind.TYRANO) Presets.NOVEL else Presets.RPG) else cfg.buttons
 
             progress(8, "Creando manifiesto")
-            val aaptOk = Tools.runnable(ctx, "libaapt2.so", "version") && Tools.runnable(ctx, "libzipalign.so")
+            val aaptOk = Tools.runnable(ctx, "libaapt2.so", "version")
             val base = if (aaptOk) runCatching { aaptManifest() }.getOrNull() else null
 
             progress(15, "Empaquetando ${kind.label}")
@@ -272,7 +272,7 @@ class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
             val toSign = if (base != null) {
                 progress(70, "Alineando (zipalign)")
                 val aligned = File(work, "aligned.apk")
-                run(listOf(Tools.binaryPath(ctx, "libzipalign.so"), "-p", "-f", "4", unsigned.path, aligned.path))
+                ZipAligner.align(File(unsigned.path), File(aligned.path))
                 aligned
             } else unsigned
 
