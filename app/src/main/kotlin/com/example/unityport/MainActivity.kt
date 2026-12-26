@@ -22,6 +22,8 @@ class MainActivity : ComponentActivity() {
     // "instalar apps desconocidas" al pulsar Instalar. La selección de juegos usa SAF.
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        // Forzar verificación de libzipalign.so en nativeLibraryDir (donde Android lo extrae de jniLibs/).
+        com.example.unityport.core.Tools.forceZipalignExtraction(this)
         setContent {
             val look by vm.look.collectAsStateWithLifecycle()
             val dark = when (look.mode) { 1 -> true; 2 -> false; else -> isSystemInDarkTheme() }

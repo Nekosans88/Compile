@@ -2,26 +2,33 @@ package com.example.unityport.core
 
 import android.content.Context
 import android.os.Build
+import android.util.Log
 import java.io.File
 import java.util.zip.ZipFile
 
 object Tools {
+    private const val TAG = "UnityPortTools"
+
     /** Directorio donde Android pone las librerías nativas (después de extraer de jniLibs/). */
     fun dir(ctx: Context) = File(ctx.applicationInfo.nativeLibraryDir)
 
-    /** Forzar extracción de libzipalign.so a nativeLibraryDir al iniciar la app.
-     *  En Android 10+ SELinux bloquea ejecutar desde filesDir, así que forzamos
-     *  que Android extraiga la librería de jniLibs/ a nativeLibraryDir con permisos +x.
+    /** Verifica que libzipalign.so esté en nativeLibraryDir (donde Android lo extrae de jniLibs/ al instalar).
+     *  Android extrae los .so de jniLibs/ a nativeLibraryDir durante la instalación si
+     *  extractNativeLibs="true" y useLegacyPackaging=true. No se necesita System.loadLibrary
+     *  porque el binario no es una librería JNI.
      */
     fun forceZipalignExtraction(ctx: Context): Boolean {
-        try {
-            // Cargar la librería fuerza a Android a extraerla de jniLibs/ a nativeLibraryDir con +x permissions
-            java.lang.System.loadLibrary("zipalign")
-            return true
-        } catch (e: UnsatisfiedLinkError) {
-            // La librería no está empaquetada como native library; usar fallback
-            return false
+        val f = File(dir(ctx), "libzipalign.so")
+        val exists = f.exists()
+        Log.d(TAG, "forceZipalignExtraction: libzipalign.so in nativeLibraryDir=$exists path=${f.path}")
+        if (exists) {
+            Log.d(TAG, "  size=${f.length()} canExecute=${f.canExecute()} canRead=${f.canRead()}")
+        } else {
+            Log.w(TAG, "  NOT found in nativeLibraryDir. Android may not have extracted it during install.")
+            Log.w(TAG, "  nativeLibraryDir=${dir(ctx).path}")
+            dir(ctx).listFiles()?.forEach { Log.w(TAG, "  found: ${it.name}") }
         }
+        return exists
     }
 
     /** Extrae el binario desde el APK (jniLibs/) a filesDir y lo hace ejecutable. */
@@ -45,24 +52,32 @@ object Tools {
     /** Devuelve la ruta al binario, priorizando nativeLibraryDir (donde Android extrae de jniLibs/). */
     fun binaryPath(ctx: Context, lib: String): String {
         val f = File(dir(ctx), lib)
-        if (f.exists()) return f.path
-        // Intentar extraer desde el APK como fallback
+        if (f.exists()) {
+            Log.d(TAG, "binaryPath($lib): found in nativeLibraryDir at ${f.path}")
+            return f.path
+        }
+        Log.w(TAG, "binaryPath($lib): NOT found in nativeLibraryDir, falling back to filesDir")
         return extractLib(ctx, lib).path
     }
 
-    /** True si el binario existe y el sistema puede lanzarlo (no importa su código de salida). */
-    fun runnable(ctx: Context, lib: String, vararg args: String): Boolean = try {
+    /** True si el binario existe en nativeLibraryDir y el sistema puede lanzarlo. */
+    fun runnable(ctx: Context, lib: String, vararg args: String): Boolean {
         val f = File(dir(ctx), lib)
-        if (f.exists()) {
-            val p = ProcessBuilder(listOf(f.path) + args).redirectErrorStream(true).start()
-            p.inputStream.readBytes(); p.waitFor(); true
-        } else {
-            // Intentar extraer desde el APK (jniLibs/)
-            val extracted = extractLib(ctx, lib)
-            val p = ProcessBuilder(listOf(extracted.path) + args).redirectErrorStream(true).start()
-            p.inputStream.readBytes(); p.waitFor(); true
+        if (!f.exists()) {
+            Log.w(TAG, "runnable($lib): NOT found in nativeLibraryDir at ${f.path}")
+            return false
         }
-    } catch (e: Exception) { false }
+        return try {
+            val p = ProcessBuilder(listOf(f.path) + args).redirectErrorStream(true).start()
+            val output = p.inputStream.readBytes()
+            val exitCode = p.waitFor()
+            Log.d(TAG, "runnable($lib): executed from nativeLibraryDir, exitCode=$exitCode, output=${output.toString(Charsets.UTF_8).take(200)}")
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "runnable($lib): failed to execute from nativeLibraryDir: ${e.message}", e)
+            false
+        }
+    }
 }
 
 /** ABI preferida del teléfono entre las soportadas por la app. */
