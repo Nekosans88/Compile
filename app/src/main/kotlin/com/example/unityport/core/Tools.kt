@@ -60,6 +60,22 @@ object Tools {
         return extractLib(ctx, lib).path
     }
 
+    /** Devuelve información de diagnóstico sobre el estado del binario. */
+    fun diagnosticInfo(ctx: Context, lib: String): String {
+        val f = File(dir(ctx), lib)
+        val sb = StringBuilder()
+        sb.append("nativeLibraryDir=${dir(ctx).path}\n")
+        sb.append("$lib exists=${f.exists()}\n")
+        if (f.exists()) {
+            sb.append("  size=${f.length()} canExecute=${f.canExecute()} canRead=${f.canRead()}\n")
+        }
+        sb.append("nativeLibraryDir contents:\n")
+        dir(ctx).listFiles()?.forEach { sb.append("  ${it.name} (${it.length()} bytes)\n") }
+        sb.append("Abi.primary=${Abi.primary}\n")
+        sb.append("sourceDir=${ctx.applicationInfo.sourceDir}\n")
+        return sb.toString()
+    }
+
     /** True si el binario existe en nativeLibraryDir y el sistema puede lanzarlo. */
     fun runnable(ctx: Context, lib: String, vararg args: String): Boolean {
         val f = File(dir(ctx), lib)

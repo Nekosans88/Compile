@@ -72,7 +72,7 @@ class RgssApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
                 "Usa el APK que genera GitHub Actions.")
         require(validate(engine)) { "El APK del motor no es válido (falta libmkxp-z.so)." }
         require(Tools.runnable(ctx, "libzipalign.so")) {
-            "Falta zipalign para esta arquitectura (${Abi.primary}); sin él Android rechaza el APK (resources.arsc)."
+            "Falta zipalign para esta arquitectura (${Abi.primary}); sin él Android rechaza el APK (resources.arsc).\n\nDiagnóstico:\n${Tools.diagnosticInfo(ctx, "libzipalign.so")}"
         }
         val pkg = cfg.packageName
         val work = File(ctx.filesDir, "work_rgss").apply { deleteRecursively(); mkdirs() }

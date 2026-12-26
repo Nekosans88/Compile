@@ -42,7 +42,7 @@ class RenpyApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
 
     fun build(progress: (Int, String) -> Unit): File {
         require(Tools.runnable(ctx, "libzipalign.so")) {
-            "Falta zipalign para esta arquitectura (${Abi.primary}); sin él Android rechaza el APK (resources.arsc)."
+            "Falta zipalign para esta arquitectura (${Abi.primary}); sin él Android rechaza el APK (resources.arsc).\n\nDiagnóstico:\n${Tools.diagnosticInfo(ctx, "libzipalign.so")}"
         }
         val prep = RenpyPrep(ctx, cfg)
         try {
