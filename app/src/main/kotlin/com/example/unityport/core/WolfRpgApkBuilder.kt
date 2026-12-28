@@ -116,14 +116,37 @@ class WolfRpgApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
 
                 progress(30, "Empaquetando el juego")
                 // Empaqueta el juego en assets/game/...
-                val gameFiles = collectGameFiles()
                 var count = 0
-                gameFiles.forEach { (rel, open) ->
-                    val path = "assets/game/$rel"
-                    out.putNextEntry(ZipEntry(path))
-                    open().use { it.copyTo(out) }
-                    out.closeEntry()
-                    count++
+                if (cfg.sourceIsZip) {
+                    val tmp = File(work, "game_src.zip")
+                    ctx.contentResolver.openInputStream(android.net.Uri.parse(cfg.gameTreeUri))!!.use { i -> tmp.outputStream().use { i.copyTo(it) } }
+                    ZipFile(tmp).use { z ->
+                        z.entries().asSequence().forEach { e ->
+                            if (e.isDirectory) return@forEach
+                            val entry = e
+                            val path = "assets/game/${e.name}"
+                            out.putNextEntry(ZipEntry(path))
+                            z.getInputStream(entry).use { it.copyTo(out) }
+                            out.closeEntry()
+                            count++
+                        }
+                    }
+                } else if (!cfg.sourceIsApk) {
+                    val root = androidx.documentfile.provider.DocumentFile.fromTreeUri(ctx, android.net.Uri.parse(cfg.gameTreeUri))!!
+                    fun walk(d: androidx.documentfile.provider.DocumentFile, rel: String) {
+                        d.listFiles().forEach { f ->
+                            val name = f.name ?: return@forEach
+                            val r = if (rel.isEmpty()) name else "$rel/$name"
+                            if (f.isDirectory) walk(f, r)
+                            else {
+                                out.putNextEntry(ZipEntry("assets/game/$r"))
+                                ctx.contentResolver.openInputStream(f.uri)!!.use { it.copyTo(out) }
+                                out.closeEntry()
+                                count++
+                            }
+                        }
+                    }
+                    walk(root, "")
                 }
                 progress(50, "Juego empaquetado: $count archivos")
             }
@@ -138,35 +161,6 @@ class WolfRpgApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
         ApkSigning.sign(aligned, signed)
         progress(100, "APK WOLF RPG listo")
         return signed
-    }
-
-    private fun collectGameFiles(): List<Pair<String, () -> InputStream>> {
-        val out = ArrayList<Pair<String, () -> InputStream>>()
-        if (cfg.sourceIsZip) {
-            val tmp = File(work, "game_src.zip")
-            ctx.contentResolver.openInputStream(android.net.Uri.parse(cfg.gameTreeUri))!!.use { i -> tmp.outputStream().use { i.copyTo(it) } }
-            ZipFile(tmp).use { z ->
-                z.entries().asSequence().forEach { e ->
-                    if (e.isDirectory) return@forEach
-                    val bytes = z.getInputStream(e).use { it.readBytes() }
-                    out += e.name to { java.io.ByteArrayInputStream(bytes) }
-                }
-            }
-        } else if (!cfg.sourceIsApk) {
-            val root = androidx.documentfile.provider.DocumentFile.fromTreeUri(ctx, android.net.Uri.parse(cfg.gameTreeUri))!!
-            fun walk(d: androidx.documentfile.provider.DocumentFile, rel: String) {
-                d.listFiles().forEach { f ->
-                    val name = f.name ?: return@forEach
-                    val r = if (rel.isEmpty()) name else "$rel/$name"
-                    if (f.isDirectory) walk(f, r) else {
-                        val bytes = ctx.contentResolver.openInputStream(f.uri)!!.use { it.readBytes() }
-                        out += r to { java.io.ByteArrayInputStream(bytes) }
-                    }
-                }
-            }
-            walk(root, "")
-        }
-        return out
     }
 
     private fun nextDexName(names: List<String>): String {

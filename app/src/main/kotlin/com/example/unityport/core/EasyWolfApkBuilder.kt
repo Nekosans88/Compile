@@ -100,14 +100,61 @@ class EasyWolfApkBuilder(private val ctx: Context, private val cfg: PortConfig) 
                 writeBytes(out, "resources.arsc", arsc, stored = true)
 
                 progress(30, "Empaquetando el juego en assets/Data/")
-                val (gameFiles, tomlBytes) = collectGameFiles()
                 val seen = HashSet<String>()
-                gameFiles.forEach { (rel, open) ->
-                    val path = "assets/Data/$rel"
-                    if (!seen.add(path)) return@forEach
-                    out.putNextEntry(ZipEntry(path))
-                    open().use { it.copyTo(out) }
-                    out.closeEntry()
+                var tomlBytes: ByteArray? = null
+                if (cfg.sourceIsZip) {
+                    val tmp = File(work, "game_src.zip")
+                    ctx.contentResolver.openInputStream(android.net.Uri.parse(cfg.gameTreeUri))!!.use { i -> tmp.outputStream().use { i.copyTo(it) } }
+                    ZipFile(tmp).use { z ->
+                        val entries = z.entries().asSequence().toList()
+                        val hasDataDir = entries.any { it.name.startsWith("Data/") || it.name.equals("Data", true) }
+                        val prefix = if (hasDataDir) "Data/" else ""
+                        for (e in entries) {
+                            if (e.isDirectory) continue
+                            var name = e.name
+                            if (prefix.isNotEmpty() && name.startsWith(prefix)) name = name.removePrefix(prefix)
+                            if (name.isEmpty()) continue
+                            val entry = e
+                            if (name.equals("easywolf.toml", true)) {
+                                tomlBytes = z.getInputStream(entry).use { it.readBytes() }
+                                continue
+                            }
+                            val path = "assets/Data/$name"
+                            if (!seen.add(path)) continue
+                            out.putNextEntry(ZipEntry(path))
+                            z.getInputStream(entry).use { it.copyTo(out) }
+                            out.closeEntry()
+                        }
+                    }
+                } else if (!cfg.sourceIsApk) {
+                    val root = androidx.documentfile.provider.DocumentFile.fromTreeUri(ctx, android.net.Uri.parse(cfg.gameTreeUri))!!
+                    val dataDir = root.listFiles().firstOrNull { it.isDirectory && it.name?.equals("Data", true) == true }
+                    val base = dataDir ?: root
+                    fun findToml(d: androidx.documentfile.provider.DocumentFile) {
+                        d.listFiles().forEach { f ->
+                            if (!f.isDirectory && f.name?.equals("easywolf.toml", true) == true) {
+                                tomlBytes = ctx.contentResolver.openInputStream(f.uri)!!.use { it.readBytes() }
+                            }
+                        }
+                    }
+                    findToml(root)
+                    if (dataDir != null) findToml(dataDir)
+                    fun walk(d: androidx.documentfile.provider.DocumentFile, rel: String) {
+                        d.listFiles().forEach { f ->
+                            val name = f.name ?: return@forEach
+                            if (name.equals("easywolf.toml", true)) return@forEach
+                            val r = if (rel.isEmpty()) name else "$rel/$name"
+                            if (f.isDirectory) walk(f, r)
+                            else {
+                                val path = "assets/Data/$r"
+                                if (!seen.add(path)) return@forEach
+                                out.putNextEntry(ZipEntry(path))
+                                ctx.contentResolver.openInputStream(f.uri)!!.use { it.copyTo(out) }
+                                out.closeEntry()
+                            }
+                        }
+                    }
+                    walk(base, "")
                 }
                 tomlBytes?.let { b ->
                     writeBytes(out, "assets/easywolf.toml", b, stored = false)
@@ -125,64 +172,6 @@ class EasyWolfApkBuilder(private val ctx: Context, private val cfg: PortConfig) 
         ApkSigning.sign(aligned, signed)
         progress(100, "APK EasyWolf listo")
         return signed
-    }
-
-    private fun collectGameFiles(): Pair<List<Pair<String, () -> InputStream>>, ByteArray?> {
-        val out = ArrayList<Pair<String, () -> InputStream>>()
-        var toml: ByteArray? = null
-
-        fun normalizeDataRoot(list: List<androidx.documentfile.provider.DocumentFile>): androidx.documentfile.provider.DocumentFile? {
-            // returns the Data dir if present
-            return list.firstOrNull { it.isDirectory && it.name?.equals("Data", true) == true }
-        }
-
-        if (cfg.sourceIsZip) {
-            val tmp = File(work, "game_src.zip")
-            ctx.contentResolver.openInputStream(android.net.Uri.parse(cfg.gameTreeUri))!!.use { i -> tmp.outputStream().use { i.copyTo(it) } }
-            val z = ZipFile(tmp)
-            // find Data root
-            val entries = z.entries().asSequence().toList()
-            val hasDataDir = entries.any { it.name.startsWith("Data/") || it.name.equals("Data", true) }
-            val prefix = if (hasDataDir) "Data/" else ""
-            entries.forEach { e ->
-                if (e.isDirectory) return@forEach
-                var name = e.name
-                if (prefix.isNotEmpty() && name.startsWith(prefix)) name = name.removePrefix(prefix)
-                if (name.isEmpty()) return@forEach
-                if (name.equals("easywolf.toml", true)) { toml = z.getInputStream(e).use { it.readBytes() }; return@forEach }
-                // skip if inside nested Data? already handled
-                val bytes = z.getInputStream(e).use { it.readBytes() }
-                out += name to { java.io.ByteArrayInputStream(bytes) }
-            }
-            z.close()
-        } else if (!cfg.sourceIsApk) {
-            val root = androidx.documentfile.provider.DocumentFile.fromTreeUri(ctx, android.net.Uri.parse(cfg.gameTreeUri))!!
-            val dataDir = root.listFiles().firstOrNull { it.isDirectory && it.name?.equals("Data", true) == true }
-            val base = dataDir ?: root
-            // toml from root or base parent
-            fun findToml(d: androidx.documentfile.provider.DocumentFile) {
-                d.listFiles().forEach { f ->
-                    if (!f.isDirectory && f.name?.equals("easywolf.toml", true) == true) {
-                        toml = ctx.contentResolver.openInputStream(f.uri)!!.use { it.readBytes() }
-                    }
-                }
-            }
-            findToml(root)
-            if (dataDir != null) findToml(dataDir)
-            fun walk(d: androidx.documentfile.provider.DocumentFile, rel: String) {
-                d.listFiles().forEach { f ->
-                    val name = f.name ?: return@forEach
-                    if (name.equals("easywolf.toml", true)) return@forEach
-                    val r = if (rel.isEmpty()) name else "$rel/$name"
-                    if (f.isDirectory) walk(f, r) else {
-                        val bytes = ctx.contentResolver.openInputStream(f.uri)!!.use { it.readBytes() }
-                        out += r to { java.io.ByteArrayInputStream(bytes) }
-                    }
-                }
-            }
-            walk(base, "")
-        }
-        return out to toml
     }
 
     private fun copyEntry(z: ZipFile, e: ZipEntry, out: ZipOutputStream) {

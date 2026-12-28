@@ -158,27 +158,41 @@ class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
             out.putNextEntry(ZipEntry(path)); open().use { it.copyTo(out) }; out.closeEntry()
             return
         }
-        val buf = java.io.ByteArrayOutputStream()
-        val tmp = ByteArray(65536)
-        var big = false
-        open().use { ins ->
-            while (true) {
-                val n = ins.read(tmp)
-                if (n < 0) break
-                buf.write(tmp, 0, n)
-                if (buf.size() > 16_000_000) { // archivo muy grande: se comprime normal para no gastar memoria
-                    out.putNextEntry(ZipEntry(path)); buf.writeTo(out); ins.copyTo(out); out.closeEntry()
-                    big = true
-                    break
+        // Solo las imágenes se cargan en memoria (para reducirlas). Audio/video van en streaming.
+        if (ImageOptimizer.isImage(rel)) {
+            val buf = java.io.ByteArrayOutputStream()
+            val tmp = ByteArray(65536)
+            var big = false
+            open().use { ins ->
+                while (true) {
+                    val n = ins.read(tmp)
+                    if (n < 0) break
+                    buf.write(tmp, 0, n)
+                    if (buf.size() > 16_000_000) { // imagen muy grande: se comprime normal para no gastar memoria
+                        out.putNextEntry(ZipEntry(path)); buf.writeTo(out); ins.copyTo(out); out.closeEntry()
+                        big = true
+                        break
+                    }
                 }
             }
+            if (big) return
+            val bytes = ImageOptimizer.optimize(buf.toByteArray(), rel, cfg.quality)
+            val e = ZipEntry(path)
+            e.method = ZipEntry.STORED; e.size = bytes.size.toLong(); e.compressedSize = e.size
+            e.crc = java.util.zip.CRC32().also { it.update(bytes) }.value
+            out.putNextEntry(e); out.write(bytes); out.closeEntry()
+            return
         }
-        if (big) return
-        val bytes = if (ImageOptimizer.isImage(rel)) ImageOptimizer.optimize(buf.toByteArray(), rel, cfg.quality) else buf.toByteArray()
+        // Dos pasadas en streaming: CRC y luego copia, con búfer de 64 KB.
+        val crc = java.util.zip.CRC32()
+        var size = 0L
+        open().use { ins ->
+            val buf = ByteArray(1 shl 16)
+            while (true) { val n = ins.read(buf); if (n < 0) break; crc.update(buf, 0, n); size += n }
+        }
         val e = ZipEntry(path)
-        e.method = ZipEntry.STORED; e.size = bytes.size.toLong(); e.compressedSize = e.size
-        e.crc = java.util.zip.CRC32().also { it.update(bytes) }.value
-        out.putNextEntry(e); out.write(bytes); out.closeEntry()
+        e.method = ZipEntry.STORED; e.size = size; e.compressedSize = size; e.crc = crc.value
+        out.putNextEntry(e); open().use { it.copyTo(out) }; out.closeEntry()
     }
 
     /** Archivos de NW.js / Electron y ejecutables de Windows que no sirven dentro de un WebView. */
@@ -312,12 +326,21 @@ class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
 
     private fun prepareIcon(dir: File): File? = try {
         val uri = cfg.iconUri?.let { Uri.parse(it) } ?: return null
-        val src = ctx.contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it) } ?: return null
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, boundsOpts) }
+        var sample = 1
+        val maxSide = maxOf(boundsOpts.outWidth, boundsOpts.outHeight)
+        while (maxSide > 0 && maxSide / (sample * 2) >= 192) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val src = ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) } ?: return null
         val side = minOf(src.width, src.height)
         val sq = Bitmap.createBitmap(src, (src.width - side) / 2, (src.height - side) / 2, side, side)
+        if (sq !== src) src.recycle()
         val icon = Bitmap.createScaledBitmap(sq, 192, 192, true)
+        if (icon !== sq) sq.recycle()
         val f = File(dir, "res/mipmap-xxxhdpi/ic_launcher.png").apply { parentFile!!.mkdirs() }
         f.outputStream().use { icon.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        icon.recycle()
         f
     } catch (e: Exception) { null }
 
