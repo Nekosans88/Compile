@@ -76,6 +76,14 @@ class PortWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
                         ?: workDataOf(KEY_APK to rgssApk.path)
                     return@withContext Result.success(out)
                 }
+                if (unsupported != null && unsupported.contains("Wolf RPG")) {
+                    progress(3, "WOLF RPG detectado: creando APK con motor Wolfrium")
+                    val rb = WolfRpgApkBuilder(applicationContext, qcfg)
+                    val wolfApk = rb.build(progress)
+                    val out = rb.warning?.let { workDataOf(KEY_APK to wolfApk.path, KEY_NOTE to it) }
+                        ?: workDataOf(KEY_APK to wolfApk.path)
+                    return@withContext Result.success(out)
+                }
                 unsupported?.let { error("Este juego parece ser de $it. La app todavía no soporta ese motor.") }
                 val info = if (cfg.sourceIsZip) an.analyzeZip(uri) else an.analyze(uri)
                 info.exeName?.let { progress(3, "Ejecutable detectado: $it (no se incluye en el APK)") }

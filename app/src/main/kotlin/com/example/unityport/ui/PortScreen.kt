@@ -46,6 +46,7 @@ fun PortScreen(vm: PortViewModel) {
     val pickRenpy = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> u?.let(vm::importRenpyTemplate) }
     val pickRtp = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { u -> u?.let(vm::setRtp) }
     val pickEngine = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> u?.let(vm::importEngine) }
+    val pickWolf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> u?.let(vm::importWolfEngine) }
     val pickIcon = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { vm.setIcon(it) }
     val pickBg = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u -> u?.let(vm::setBackground) }
 
@@ -154,6 +155,12 @@ fun PortScreen(vm: PortViewModel) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { pickRtp.launch(null) }) { Text("Elegir carpeta RTP") }
                         OutlinedButton(onClick = vm::clearRtp, enabled = tpl.rtp.isNotEmpty()) { Text("Quitar") }
+                    }
+
+                    Text("WOLF RPG Editor (Wolfrium)")
+                    Text("Motor Wolfrium: " + tpl.wolfEngine)
+                    OutlinedButton(onClick = { pickWolf.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }) {
+                        Text("Importar APK de Wolfrium")
                     }
 
                     Text("Ren'Py (novelas visuales)")

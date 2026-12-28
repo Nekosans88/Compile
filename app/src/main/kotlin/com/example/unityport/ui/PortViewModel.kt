@@ -47,7 +47,7 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
         val found: List<InstalledTemplate>? = null, val searching: Boolean = false, val searchMsg: String? = null,
         val renpy: List<String> = emptyList(), val renpyInstalled: Boolean = true, val renpyBusy: Boolean = false,
         val renpyMsg: String? = null, val renpyFound: List<InstalledRenpy>? = null, val renpySearching: Boolean = false,
-        val rtp: String = "", val engine: String = ""
+        val rtp: String = "", val engine: String = "", val wolfEngine: String = ""
     )
     private val tprefs = app.getSharedPreferences("templates", 0)
     private val _tpl = MutableStateFlow(TplState(
@@ -56,7 +56,8 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
         url = tprefs.getString("url", TemplateStore.DEFAULT_URL) ?: TemplateStore.DEFAULT_URL,
         renpy = RenpyTemplateStore.list(app), renpyInstalled = tprefs.getBoolean("renpy_installed", true),
         rtp = tprefs.getString("rtp_uri", null)?.let { Uri.parse(it).lastPathSegment ?: it } ?: "",
-        engine = RgssApkBuilder.describeEngine(app)))
+        engine = RgssApkBuilder.describeEngine(app),
+        wolfEngine = WolfRpgApkBuilder.describeEngine(app)))
     val tpl = _tpl.asStateFlow()
     fun setUseInstalled(v: Boolean) { tprefs.edit().putBoolean("installed", v).apply(); _tpl.update { it.copy(useInstalled = v) } }
     fun setUseRemote(v: Boolean) { tprefs.edit().putBoolean("remote", v).apply(); _tpl.update { it.copy(useRemote = v) } }
@@ -191,6 +192,21 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
             }.getOrDefault(false)
             if (!ok) dst.delete()
             _tpl.update { it.copy(engine = if (ok) RgssApkBuilder.describeEngine(app) else "APK no válido (¿es mkxp-z Reworked?)") }
+        }
+    }
+
+    fun importWolfEngine(u: Uri) {
+        val app = getApplication<Application>()
+        _tpl.update { it.copy(wolfEngine = "importando…") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val dst = WolfRpgApkBuilder.importedEngine(app)
+            dst.parentFile?.mkdirs()
+            val ok = runCatching {
+                app.contentResolver.openInputStream(u)!!.use { i -> dst.outputStream().use { i.copyTo(it) } }
+                WolfRpgApkBuilder.validate(dst)
+            }.getOrDefault(false)
+            if (!ok) dst.delete()
+            _tpl.update { it.copy(wolfEngine = if (ok) WolfRpgApkBuilder.describeEngine(app) else "APK no válido (¿es Wolfrium?)") }
         }
     }
 
