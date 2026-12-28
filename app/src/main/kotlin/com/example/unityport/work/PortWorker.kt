@@ -77,8 +77,17 @@ class PortWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
                     return@withContext Result.success(out)
                 }
                 if (unsupported != null && unsupported.contains("Wolf RPG")) {
-                    progress(3, "WOLF RPG detectado: creando APK con motor Wolfrium")
-                    val rb = WolfRpgApkBuilder(applicationContext, qcfg)
+                    val useWolfrium = WolfRpgApkBuilder.importedEngine(applicationContext).exists()
+                    if (useWolfrium) {
+                        progress(3, "WOLF RPG detectado: creando APK con motor Wolfrium")
+                        val rb = WolfRpgApkBuilder(applicationContext, qcfg)
+                        val wolfApk = rb.build(progress)
+                        val out = rb.warning?.let { workDataOf(KEY_APK to wolfApk.path, KEY_NOTE to it) }
+                            ?: workDataOf(KEY_APK to wolfApk.path)
+                        return@withContext Result.success(out)
+                    }
+                    progress(3, "WOLF RPG detectado: creando APK con motor EasyWolf")
+                    val rb = EasyWolfApkBuilder(applicationContext, qcfg)
                     val wolfApk = rb.build(progress)
                     val out = rb.warning?.let { workDataOf(KEY_APK to wolfApk.path, KEY_NOTE to it) }
                         ?: workDataOf(KEY_APK to wolfApk.path)

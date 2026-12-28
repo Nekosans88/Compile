@@ -157,7 +157,9 @@ fun PortScreen(vm: PortViewModel) {
                         OutlinedButton(onClick = vm::clearRtp, enabled = tpl.rtp.isNotEmpty()) { Text("Quitar") }
                     }
 
-                    Text("WOLF RPG Editor (Wolfrium)")
+                    Text("WOLF RPG Editor (EasyWolf, por defecto)")
+                    Text("Motor EasyWolf: " + tpl.easyWolf)
+                    Text("WOLF RPG Editor (Wolfrium, alternativo)")
                     Text("Motor Wolfrium: " + tpl.wolfEngine)
                     OutlinedButton(onClick = { pickWolf.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }) {
                         Text("Importar APK de Wolfrium")
