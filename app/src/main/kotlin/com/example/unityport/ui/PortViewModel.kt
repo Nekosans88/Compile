@@ -46,14 +46,17 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
         val close: Boolean = false, val url: String = TemplateStore.DEFAULT_URL, val msg: String? = null, val busy: Boolean = false,
         val found: List<InstalledTemplate>? = null, val searching: Boolean = false, val searchMsg: String? = null,
         val renpy: List<String> = emptyList(), val renpyInstalled: Boolean = true, val renpyBusy: Boolean = false,
-        val renpyMsg: String? = null, val renpyFound: List<InstalledRenpy>? = null, val renpySearching: Boolean = false
+        val renpyMsg: String? = null, val renpyFound: List<InstalledRenpy>? = null, val renpySearching: Boolean = false,
+        val rtp: String = "", val engine: String = ""
     )
     private val tprefs = app.getSharedPreferences("templates", 0)
     private val _tpl = MutableStateFlow(TplState(
         list = TemplateStore.list(app), useInstalled = tprefs.getBoolean("installed", true),
         useRemote = tprefs.getBoolean("remote", true), close = tprefs.getBoolean("close", false),
         url = tprefs.getString("url", TemplateStore.DEFAULT_URL) ?: TemplateStore.DEFAULT_URL,
-        renpy = RenpyTemplateStore.list(app), renpyInstalled = tprefs.getBoolean("renpy_installed", true)))
+        renpy = RenpyTemplateStore.list(app), renpyInstalled = tprefs.getBoolean("renpy_installed", true),
+        rtp = tprefs.getString("rtp_uri", null)?.let { Uri.parse(it).lastPathSegment ?: it } ?: "",
+        engine = RgssApkBuilder.describeEngine(app)))
     val tpl = _tpl.asStateFlow()
     fun setUseInstalled(v: Boolean) { tprefs.edit().putBoolean("installed", v).apply(); _tpl.update { it.copy(useInstalled = v) } }
     fun setUseRemote(v: Boolean) { tprefs.edit().putBoolean("remote", v).apply(); _tpl.update { it.copy(useRemote = v) } }
@@ -166,6 +169,28 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
             _tpl.update { st -> st.copy(renpyBusy = false, renpy = RenpyTemplateStore.list(app),
                 renpyMsg = r.fold({ "Plantilla Ren'Py guardada: ${it.version ?: "versión desconocida"}" },
                     { "No se pudo usar ${appItem.label}: ${it.message}" })) }
+        }
+    }
+
+    fun setRtp(u: Uri) {
+        runCatching { getApplication<Application>().contentResolver.takePersistableUriPermission(u, 1) }
+        tprefs.edit().putString("rtp_uri", u.toString()).apply()
+        _tpl.update { it.copy(rtp = u.lastPathSegment ?: u.toString()) }
+    }
+    fun clearRtp() { tprefs.edit().remove("rtp_uri").apply(); _tpl.update { it.copy(rtp = "") } }
+
+    fun importEngine(u: Uri) {
+        val app = getApplication<Application>()
+        _tpl.update { it.copy(engine = "importando…") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val dst = RgssApkBuilder.importedEngine(app)
+            dst.parentFile?.mkdirs()
+            val ok = runCatching {
+                app.contentResolver.openInputStream(u)!!.use { i -> dst.outputStream().use { i.copyTo(it) } }
+                RgssApkBuilder.validate(dst)
+            }.getOrDefault(false)
+            if (!ok) dst.delete()
+            _tpl.update { it.copy(engine = if (ok) RgssApkBuilder.describeEngine(app) else "APK no válido (¿es mkxp-z Reworked?)") }
         }
     }
 

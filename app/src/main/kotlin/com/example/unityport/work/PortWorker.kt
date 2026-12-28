@@ -68,6 +68,14 @@ class PortWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
                         ?: workDataOf(KEY_APK to renpyApk.path)
                     return@withContext Result.success(out)
                 }
+                if (unsupported != null && unsupported.contains("RGSS")) {
+                    progress(3, "RPG Maker XP/VX/VX Ace detectado: creando APK con motor mkxp-z")
+                    val rb = RgssApkBuilder(applicationContext, qcfg)
+                    val rgssApk = rb.build(progress)
+                    val out = rb.warning?.let { workDataOf(KEY_APK to rgssApk.path, KEY_NOTE to it) }
+                        ?: workDataOf(KEY_APK to rgssApk.path)
+                    return@withContext Result.success(out)
+                }
                 unsupported?.let { error("Este juego parece ser de $it. La app todavía no soporta ese motor.") }
                 val info = if (cfg.sourceIsZip) an.analyzeZip(uri) else an.analyze(uri)
                 info.exeName?.let { progress(3, "Ejecutable detectado: $it (no se incluye en el APK)") }

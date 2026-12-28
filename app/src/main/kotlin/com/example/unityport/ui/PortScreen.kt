@@ -44,6 +44,8 @@ fun PortScreen(vm: PortViewModel) {
         u?.let { ctx.contentResolver.takePersistableUriPermission(it, 1); vm.setZip(it) } }
     val pickTpl = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> u?.let(vm::importTemplate) }
     val pickRenpy = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> u?.let(vm::importRenpyTemplate) }
+    val pickRtp = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { u -> u?.let(vm::setRtp) }
+    val pickEngine = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> u?.let(vm::importEngine) }
     val pickIcon = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { vm.setIcon(it) }
     val pickBg = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u -> u?.let(vm::setBackground) }
 
@@ -141,6 +143,17 @@ fun PortScreen(vm: PortViewModel) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Switch(tpl.close, vm::setClose); Spacer(Modifier.width(8.dp))
                         Text("Aceptar versión parecida (mismo año.minor); puede fallar", Modifier.weight(1f))
+                    }
+
+                    Text("RPG Maker XP/VX/VX Ace (mkxp-z)")
+                    Text("Motor mkxp-z: " + tpl.engine)
+                    OutlinedButton(onClick = { pickEngine.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }) {
+                        Text("Importar APK de mkxp-z")
+                    }
+                    Text("Carpeta RTP (con Graphics y Audio): " + if (tpl.rtp.isEmpty()) "ninguna" else tpl.rtp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { pickRtp.launch(null) }) { Text("Elegir carpeta RTP") }
+                        OutlinedButton(onClick = vm::clearRtp, enabled = tpl.rtp.isNotEmpty()) { Text("Quitar") }
                     }
 
                     Text("Ren'Py (novelas visuales)")
