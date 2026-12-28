@@ -64,6 +64,9 @@ class RgssApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
         val engine = findEngine(ctx) ?: error(
             "No se encontró el motor mkxp-z. Instala mkxp-z (${ENGINE_PKG}) o importa su APK en Plantillas.")
         require(validate(engine)) { "El APK del motor no es válido (falta libmkxp-z.so)." }
+        require(Tools.runnable(ctx, "libzipalign.so")) {
+            "Falta zipalign para esta arquitectura (${Abi.primary}); sin él Android rechaza el APK (resources.arsc)."
+        }
         val pkg = cfg.packageName
         // Carpeta de trabajo propia de esta compilación: dos ejecuciones no se borran archivos entre sí.
         val workRoot = File(ctx.filesDir, "work_rgss").apply { mkdirs() }
