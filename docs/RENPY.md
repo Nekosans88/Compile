@@ -1,0 +1,47 @@
+# Ren'Py (novelas visuales)
+
+UnityPort reconoce juegos de **Ren'Py** (carpeta o ZIP con `game/` y scripts `.rpyc`, o archivos `.rpa`) y crea un
+APK propio. Ren'Py no tiene un motor único: cada juego va atado a la versión de Ren'Py con la que se
+compiló. Por eso el APK se arma con una **plantilla del motor**: el APK de un juego Ren'Py.
+
+## Qué hace al crear el APK
+1. Busca la carpeta `game/` del juego (hasta 4 niveles) y lee `game/script_version.txt` para saber su versión de
+   Ren'Py (por ejemplo `(8, 6, 2)` → `8.6.2`).
+2. Busca una plantilla compatible: una guardada en **Plantillas → Ren'Py** o, si activaste la opción, una app
+   Ren'Py instalada en el teléfono. Si no hay, avisa y no crea nada.
+3. Copia de la plantilla el motor (`lib/<abi>/librenpython.so`, `classes*.dex`, `assets/private.mp3` y
+   `assets/x-renpy/x-common`), cambia el paquete en el manifiesto y en `resources.arsc`, y pone el nombre elegido.
+4. Copia el juego a `assets/x-game/...`. Ren'Py espera cada segmento con el prefijo `x-`
+   (por ejemplo `game/images/bg.png` → `assets/x-game/x-images/x-bg.png`). Los `.rpa` se
+   descomprimen y su contenido se copia como archivos sueltos: Ren'Py para Android no lee los
+   `.rpa` que están dentro del APK (solo lee archivos sueltos).
+5. Deja solo las librerías nativas de la arquitectura del teléfono, alinea y firma.
+
+El primer arranque lo hace el propio motor: extrae su parte interna (`private.mp3`) a la carpeta privada y lee el
+juego directamente del APK. No hace falta instalar otra app ni copiar el juego aparte.
+
+## Plantilla
+- Sirve **cualquier APK de un juego Ren'Py**: impórtalo en Plantillas → Ren'Py, o instala el juego y usa
+  "Buscar apps Ren'Py instaladas".
+- Debe ser de la **misma versión de Ren'Py** que el juego (mismo `major.minor`). Si solo hay una del mismo `major`,
+  se usa y se avisa; el juego puede fallar al abrir.
+- La plantilla se guarda en la carpeta privada de UnityPort (`files/renpy_templates`). Ocupa lo que el motor:
+  unos 40 MB por arquitectura más el motor Python.
+
+## Requisitos del juego
+- Debe ser una **distribución compilada** (la que se hace con "Build Distributions" en Ren'Py): `game/` con
+  `.rpyc` o `.rpa`. Los proyectos con solo `.rpy` no se pueden compilar en el teléfono y se rechazan con un aviso.
+- Los archivos `.rpy` de la distribución no se copian (Ren'Py no puede escribir `.rpyc` dentro del APK).
+- Los `.rpa` se descomprimen al crear el APK (RPA-3.0, RPA-2.0 y RPA-1.0); su contenido se copia
+  como archivos sueltos. Los medios y `.rpyc` se guardan sin comprimir en el APK para que el motor
+  los lea rápido.
+
+## Límites
+- El APK usa el icono que elijas en la app. Si no eliges uno, usa el icono por defecto de Android, no el de la plantilla.
+- No se reduce la calidad de las imágenes ni se aplican los perfiles de GPU: Ren'Py trae su propio escalado y sus
+  opciones. Los ajustes de calidad de UnityPort no se usan en este modo.
+- El APK pesa el motor de la plantilla + el juego. Con una plantilla de juego normal suele quedar en 50–70 MB más
+  los datos del juego.
+- Las partidas guardadas se guardan en la carpeta privada del APK nuevo, no en la del juego original.
+- Ren'Py es software libre (licencia MIT). Los recursos del juego y su historia tienen sus propios derechos:
+  usa el APK solo con juegos de tu propiedad o con permiso.

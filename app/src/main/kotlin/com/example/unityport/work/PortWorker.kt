@@ -14,7 +14,7 @@ import kotlinx.serialization.json.Json
 
 class PortWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
     companion object {
-        const val KEY_CFG = "cfg"; const val KEY_PCT = "pct"; const val KEY_MSG = "msg"; const val KEY_APK = "apk"; const val KEY_ERR = "err"
+        const val KEY_CFG = "cfg"; const val KEY_PCT = "pct"; const val KEY_MSG = "msg"; const val KEY_APK = "apk"; const val KEY_NOTE = "note"; const val KEY_ERR = "err"
         fun request(cfgJson: String) = OneTimeWorkRequestBuilder<PortWorker>()
             .setInputData(workDataOf(KEY_CFG to cfgJson))
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST).build()
@@ -60,6 +60,14 @@ class PortWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
                 } else {
                 val unsupported = web.unsupportedEngine()
                 web.release()
+                if (unsupported != null && unsupported.contains("Ren'Py")) {
+                    progress(3, "Ren'Py detectado: creando APK con la plantilla del motor")
+                    val rb = RenpyApkBuilder(applicationContext, qcfg)
+                    val renpyApk = rb.build(progress)
+                    val out = rb.warning?.let { workDataOf(KEY_APK to renpyApk.path, KEY_NOTE to it) }
+                        ?: workDataOf(KEY_APK to renpyApk.path)
+                    return@withContext Result.success(out)
+                }
                 unsupported?.let { error("Este juego parece ser de $it. La app todavía no soporta ese motor.") }
                 val info = if (cfg.sourceIsZip) an.analyzeZip(uri) else an.analyze(uri)
                 info.exeName?.let { progress(3, "Ejecutable detectado: $it (no se incluye en el APK)") }

@@ -18,7 +18,7 @@ data class UiState(
     val treeUri: Uri? = null, val pkg: String = "com.port.mygame", val name: String = "My Game",
     val iconUri: Uri? = null, val quality: Quality = Quality.MEDIUM,
     val buttons: List<TouchButton> = PortConfig("", "", "").buttons,
-    val sourceIsApk: Boolean = false, val sourceIsZip: Boolean = false, val running: Boolean = false, val pct: Int = 0, val msg: String = "", val error: String? = null, val apk: File? = null
+    val sourceIsApk: Boolean = false, val sourceIsZip: Boolean = false, val running: Boolean = false, val pct: Int = 0, val msg: String = "", val error: String? = null, val note: String? = null, val apk: File? = null
 )
 
 /** mode: 0 sistema, 1 oscuro, 2 claro. bgStamp = 0 si no hay fondo. */
@@ -44,13 +44,16 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
     data class TplState(
         val list: List<String> = emptyList(), val useInstalled: Boolean = true, val useRemote: Boolean = true,
         val close: Boolean = false, val url: String = TemplateStore.DEFAULT_URL, val msg: String? = null, val busy: Boolean = false,
-        val found: List<InstalledTemplate>? = null, val searching: Boolean = false, val searchMsg: String? = null
+        val found: List<InstalledTemplate>? = null, val searching: Boolean = false, val searchMsg: String? = null,
+        val renpy: List<String> = emptyList(), val renpyInstalled: Boolean = true, val renpyBusy: Boolean = false,
+        val renpyMsg: String? = null, val renpyFound: List<InstalledRenpy>? = null, val renpySearching: Boolean = false
     )
     private val tprefs = app.getSharedPreferences("templates", 0)
     private val _tpl = MutableStateFlow(TplState(
         list = TemplateStore.list(app), useInstalled = tprefs.getBoolean("installed", true),
         useRemote = tprefs.getBoolean("remote", true), close = tprefs.getBoolean("close", false),
-        url = tprefs.getString("url", TemplateStore.DEFAULT_URL) ?: TemplateStore.DEFAULT_URL))
+        url = tprefs.getString("url", TemplateStore.DEFAULT_URL) ?: TemplateStore.DEFAULT_URL,
+        renpy = RenpyTemplateStore.list(app), renpyInstalled = tprefs.getBoolean("renpy_installed", true)))
     val tpl = _tpl.asStateFlow()
     fun setUseInstalled(v: Boolean) { tprefs.edit().putBoolean("installed", v).apply(); _tpl.update { it.copy(useInstalled = v) } }
     fun setUseRemote(v: Boolean) { tprefs.edit().putBoolean("remote", v).apply(); _tpl.update { it.copy(useRemote = v) } }
@@ -126,6 +129,46 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
     fun moveButton(i: Int, x: Float, y: Float) = _s.update { s -> s.copy(buttons = s.buttons.toMutableList().also { it[i] = it[i].copy(x = x, y = y) }) }
     fun addButton(label: String, key: String) = _s.update { it.copy(buttons = it.buttons + TouchButton(label, key, 0.5f, 0.5f)) }
 
+    fun importRenpyTemplate(u: Uri) {
+        _tpl.update { it.copy(renpyBusy = true, renpyMsg = "Analizando la plantilla Ren'Py…") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val app = getApplication<Application>()
+            val r = runCatching { RenpyTemplateStore.importFromUri(app, u) }
+            _tpl.update { st -> st.copy(renpyBusy = false, renpy = RenpyTemplateStore.list(app),
+                renpyMsg = r.fold({ "Plantilla Ren'Py guardada: ${it.version ?: "versión desconocida"}" },
+                    { "No se pudo importar: ${it.message}" })) }
+        }
+    }
+    fun deleteRenpyTemplate(name: String) {
+        File(RenpyTemplateStore.dir(getApplication()), name).delete()
+        _tpl.update { it.copy(renpy = RenpyTemplateStore.list(getApplication())) }
+    }
+    fun setRenpyInstalled(v: Boolean) {
+        tprefs.edit().putBoolean("renpy_installed", v).apply()
+        _tpl.update { it.copy(renpyInstalled = v) }
+    }
+    fun searchRenpyTemplates() {
+        _tpl.update { it.copy(renpyFound = null, renpySearching = true,
+            renpyMsg = "Buscando apps Ren'Py instaladas…") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val app = getApplication<Application>()
+            val r = runCatching { RenpyTemplateStore.findInstalled(app) }
+            _tpl.update { st -> r.fold({ found -> st.copy(renpySearching = false, renpyFound = found,
+                renpyMsg = if (found.isEmpty()) "No hay apps Ren'Py instaladas que sirvan de plantilla." else null) },
+                { e -> st.copy(renpySearching = false, renpyFound = null, renpyMsg = "No se pudo buscar: ${e.message}") }) }
+        }
+    }
+    fun useInstalledRenpy(appItem: InstalledRenpy) {
+        _tpl.update { it.copy(renpyBusy = true, renpyMsg = "Copiando la plantilla de ${appItem.label}…") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val app = getApplication<Application>()
+            val r = runCatching { RenpyTemplateStore.importFromPackage(app, appItem.packageName) }
+            _tpl.update { st -> st.copy(renpyBusy = false, renpy = RenpyTemplateStore.list(app),
+                renpyMsg = r.fold({ "Plantilla Ren'Py guardada: ${it.version ?: "versión desconocida"}" },
+                    { "No se pudo usar ${appItem.label}: ${it.message}" })) }
+        }
+    }
+
     fun start() {
         val s = _s.value
         val validPkg = Regex("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$").matches(s.pkg)
@@ -134,12 +177,13 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
             sourceIsApk = s.sourceIsApk, sourceIsZip = s.sourceIsZip, quality = s.quality, buttons = s.buttons)
         val req = PortWorker.request(Json.encodeToString(PortConfig.serializer(), cfg))
         wm.enqueue(req)
-        _s.update { it.copy(running = true, error = null, apk = null, pct = 0) }
+        _s.update { it.copy(running = true, error = null, apk = null, note = null, pct = 0) }
         viewModelScope.launch {
             wm.getWorkInfoByIdFlow(req.id).filterNotNull().collect { w ->
                 when (w.state) {
                     WorkInfo.State.RUNNING -> _s.update { it.copy(pct = w.progress.getInt(PortWorker.KEY_PCT, it.pct), msg = w.progress.getString(PortWorker.KEY_MSG) ?: it.msg) }
-                    WorkInfo.State.SUCCEEDED -> _s.update { it.copy(running = false, pct = 100, apk = File(w.outputData.getString(PortWorker.KEY_APK)!!)) }
+                    WorkInfo.State.SUCCEEDED -> _s.update { it.copy(running = false, pct = 100,
+                        apk = w.outputData.getString(PortWorker.KEY_APK)?.let { p -> File(p) }, note = w.outputData.getString(PortWorker.KEY_NOTE)) }
                     WorkInfo.State.FAILED -> _s.update { it.copy(running = false, error = w.outputData.getString(PortWorker.KEY_ERR)) }
                     else -> {}
                 }

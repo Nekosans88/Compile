@@ -32,6 +32,22 @@ object TemplateStore {
 
     private fun isClose(a: String, b: String) = a.split('.').take(2) == b.split('.').take(2)
 
+    /** Recursos de icono de app (launcher): los APK generados no copian los de la plantilla. */
+    fun isIconEntry(name: String): Boolean {
+        val n = name.replace('\\', '/').lowercase()
+        if (!n.startsWith("res/")) return false
+        val rest = n.removePrefix("res/")
+        val dir = rest.substringBefore('/', "")
+        val isIconDir = dir.startsWith("mipmap") || dir.startsWith("drawable")
+        if (!isIconDir) return false
+        val base = rest.substringAfterLast('/').substringBeforeLast('.')
+        if (base.startsWith("ic_launcher") || base.startsWith("launcher_icon")) return true
+        if (base in setOf("icon", "ic_app", "app_icon", "ic_launcher_foreground", "ic_launcher_background", "ic_launcher_monochrome")) return true
+        if (base.contains("icon") || base.contains("launcher")) return true
+        if (dir.contains("anydpi") && (base.contains("icon") || base.contains("launcher"))) return true
+        return false
+    }
+
     private fun readN(s: java.io.InputStream, n: Int): ByteArray {
         val b = ByteArray(n); var off = 0
         while (off < n) { val r = s.read(b, off, n - off); if (r < 0) break; off += r }

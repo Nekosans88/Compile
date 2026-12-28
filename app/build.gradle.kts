@@ -49,4 +49,5 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("com.android.tools.build:apksig:8.7.3")
+    implementation("org.apache.commons:commons-compress:1.27.1")
 }

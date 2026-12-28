@@ -2,7 +2,9 @@ package com.example.unityport.core
 
 import android.content.Context
 import android.os.Build
+import android.util.Log
 import java.io.File
+import java.util.zip.ZipFile
 
 object Abi {
     /** ABI preferida del teléfono entre las soportadas por la app. */
@@ -11,6 +13,8 @@ object Abi {
 }
 
 object Tools {
+    private const val TAG = "UnityPortTools"
+
     fun dir(ctx: Context) = File(ctx.applicationInfo.nativeLibraryDir)
 
     /** True si el binario existe y el sistema puede lanzarlo (no importa su código de salida). */
@@ -21,4 +25,47 @@ object Tools {
             p.inputStream.readBytes(); p.waitFor(); true
         }
     } catch (e: Exception) { false }
+
+    /** Extrae el binario desde el APK (jniLibs/) a filesDir y lo hace ejecutable. */
+    fun extractLib(ctx: Context, lib: String): File {
+        val target = File(ctx.filesDir, lib)
+        if (target.exists() && target.length() > 0) return target
+        val abi = Abi.primary
+        val entry = "lib/$abi/$lib"
+        val apkPath = ctx.applicationInfo.sourceDir
+        ZipFile(apkPath).use { z ->
+            val e = z.getEntry(entry) ?: throw IllegalStateException("Binario $lib no encontrado en APK para $abi")
+            z.getInputStream(e).use { src ->
+                target.outputStream().use { dst -> src.copyTo(dst) }
+            }
+        }
+        target.setExecutable(true)
+        target.setReadable(true)
+        return target
+    }
+
+    /** Devuelve la ruta al binario, priorizando nativeLibraryDir. */
+    fun binaryPath(ctx: Context, lib: String): String {
+        val f = File(dir(ctx), lib)
+        if (f.exists()) return f.path
+        return extractLib(ctx, lib).path
+    }
+}
+
+/** Deja en el APK creado solo las librerías nativas de la arquitectura que usa este teléfono. */
+object NativeAbis {
+    private val LIB = Regex("^lib/([^/]+)/")
+    fun of(path: String): String? = LIB.find(path)?.groupValues?.get(1)
+
+    /** ABI a conservar; null si el APK no trae una compatible y se dejan todas. */
+    fun target(abis: Set<String>): String? = when {
+        Abi.primary in abis -> Abi.primary
+        Abi.primary == "arm64-v8a" && "armeabi-v7a" in abis -> "armeabi-v7a"
+        else -> null
+    }
+
+    fun keep(path: String, target: String?): Boolean {
+        val abi = of(path) ?: return true
+        return target == null || abi == target
+    }
 }
