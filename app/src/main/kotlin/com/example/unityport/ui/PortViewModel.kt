@@ -18,7 +18,9 @@ data class UiState(
     val treeUri: Uri? = null, val pkg: String = "com.port.mygame", val name: String = "My Game",
     val iconUri: Uri? = null, val quality: Quality = Quality.MEDIUM,
     val buttons: List<TouchButton> = PortConfig("", "", "").buttons,
-    val sourceIsApk: Boolean = false, val sourceIsZip: Boolean = false, val running: Boolean = false, val pct: Int = 0, val msg: String = "", val error: String? = null, val note: String? = null, val apk: File? = null
+    val sourceIsApk: Boolean = false, val sourceIsZip: Boolean = false,
+    val extraUri: Uri? = null, val extraIsZip: Boolean = false,
+    val running: Boolean = false, val pct: Int = 0, val msg: String = "", val error: String? = null, val note: String? = null, val apk: File? = null
 )
 
 /** mode: 0 sistema, 1 oscuro, 2 claro. bgStamp = 0 si no hay fondo. */
@@ -127,6 +129,9 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
     fun setTree(u: Uri) = _s.update { it.copy(treeUri = u, sourceIsApk = false, sourceIsZip = false) }
     fun setApk(u: Uri) = _s.update { it.copy(treeUri = u, sourceIsApk = true, sourceIsZip = false) }
     fun setZip(u: Uri) = _s.update { it.copy(treeUri = u, sourceIsApk = false, sourceIsZip = true) }
+    fun setExtraDir(u: Uri) = _s.update { it.copy(extraUri = u, extraIsZip = false) }
+    fun setExtraZip(u: Uri) = _s.update { it.copy(extraUri = u, extraIsZip = true) }
+    fun clearExtra() = _s.update { it.copy(extraUri = null, extraIsZip = false) }
     fun setPkg(v: String) = _s.update { it.copy(pkg = v) }
     fun setName(v: String) = _s.update { it.copy(name = v) }
     fun setIcon(u: Uri?) = _s.update { it.copy(iconUri = u) }
@@ -216,7 +221,8 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
         val validPkg = Regex("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$").matches(s.pkg)
         if (s.treeUri == null || !validPkg) { _s.update { it.copy(error = "Carpeta o paquete inválido") }; return }
         val cfg = PortConfig(gameTreeUri = s.treeUri.toString(), packageName = s.pkg, appName = s.name, iconUri = s.iconUri?.toString(),
-            sourceIsApk = s.sourceIsApk, sourceIsZip = s.sourceIsZip, quality = s.quality, buttons = s.buttons)
+            sourceIsApk = s.sourceIsApk, sourceIsZip = s.sourceIsZip, quality = s.quality, buttons = s.buttons,
+            extraUri = s.extraUri?.toString(), extraIsZip = s.extraIsZip)
         val req = PortWorker.request(Json.encodeToString(PortConfig.serializer(), cfg))
         wm.enqueue(req)
         _s.update { it.copy(running = true, error = null, apk = null, note = null, pct = 0) }

@@ -69,6 +69,12 @@ class EasyWolfApkBuilder(private val ctx: Context, private val cfg: PortConfig) 
     private val work get() = workDir
 
     fun build(progress: (Int, String) -> Unit): File {
+        val extra = ExtraOverlay(ctx, cfg)
+        extra.prepare()
+        return try { build(progress, extra) } finally { extra.close() }
+    }
+
+    private fun build(progress: (Int, String) -> Unit, extra: ExtraOverlay): File {
         val engine = findEngine(ctx) ?: error(
             "No se encontró el motor EasyWolf. La app debería incluirlo; reinstala o importa un APK de EasyWolf.")
         require(validate(engine)) { "El APK del motor EasyWolf no es válido." }
@@ -101,6 +107,7 @@ class EasyWolfApkBuilder(private val ctx: Context, private val cfg: PortConfig) 
 
                 progress(30, "Empaquetando el juego en assets/Data/")
                 val seen = HashSet<String>()
+                val extraConflicts = extra.conflicts()
                 var tomlBytes: ByteArray? = null
                 if (cfg.sourceIsZip) {
                     val tmp = File(work, "game_src.zip")
@@ -111,9 +118,10 @@ class EasyWolfApkBuilder(private val ctx: Context, private val cfg: PortConfig) 
                         val prefix = if (hasDataDir) "Data/" else ""
                         for (e in entries) {
                             if (e.isDirectory) continue
-                            var name = e.name
+                            var name = e.name.replace('\\', '/')
                             if (prefix.isNotEmpty() && name.startsWith(prefix)) name = name.removePrefix(prefix)
                             if (name.isEmpty()) continue
+                            if (name.lowercase() in extraConflicts) continue
                             val entry = e
                             if (name.equals("easywolf.toml", true)) {
                                 tomlBytes = z.getInputStream(entry).use { it.readBytes() }
@@ -146,6 +154,7 @@ class EasyWolfApkBuilder(private val ctx: Context, private val cfg: PortConfig) 
                             val r = if (rel.isEmpty()) name else "$rel/$name"
                             if (f.isDirectory) walk(f, r)
                             else {
+                                if (r.lowercase() in extraConflicts) return@forEach
                                 val path = "assets/Data/$r"
                                 if (!seen.add(path)) return@forEach
                                 out.putNextEntry(ZipEntry(path))
@@ -155,6 +164,21 @@ class EasyWolfApkBuilder(private val ctx: Context, private val cfg: PortConfig) 
                         }
                     }
                     walk(base, "")
+                }
+                if (extra.enabled) {
+                    progress(60, "Agregando archivos extra (traducciones/mods)")
+                    extra.forEach { rel, open ->
+                        if (rel.equals("easywolf.toml", true)) {
+                            tomlBytes = open().use { it.readBytes() }
+                        } else {
+                            val path = "assets/Data/$rel"
+                            if (seen.add(path)) {
+                                out.putNextEntry(ZipEntry(path))
+                                open().use { it.copyTo(out) }
+                                out.closeEntry()
+                            }
+                        }
+                    }
                 }
                 tomlBytes?.let { b ->
                     writeBytes(out, "assets/easywolf.toml", b, stored = false)

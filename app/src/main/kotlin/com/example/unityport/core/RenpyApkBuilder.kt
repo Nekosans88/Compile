@@ -54,9 +54,12 @@ class RenpyApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
 
     fun build(progress: (Int, String) -> Unit): File {
         val prep = RenpyPrep(ctx, cfg)
+        val extra = ExtraOverlay(ctx, cfg)
         try {
             progress(4, "Analizando el juego Ren'Py")
             val gameVersion = prep.locate()
+            extra.prepare()
+            val extraConflicts = extra.conflicts()
             val (tpl, tplWarning) = RenpyTemplateStore.ensure(ctx, gameVersion, progress)
             warning = tplWarning
             val targetAbi = NativeAbis.target(tpl.abis)
@@ -109,6 +112,7 @@ class RenpyApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
                     var count = 0
                     var lastUi = 0L
                     val total = prep.forEachGameFile { rel, open ->
+                        if (rel.lowercase() in extraConflicts) return@forEachGameFile
                         writeEntry(out, apkPath(rel), rel, open)
                         count++
                         val now = System.currentTimeMillis()
@@ -119,6 +123,12 @@ class RenpyApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
                     }
                     check(total > 0) {
                         "No se encontraron archivos del juego Ren'Py (game/*.rpyc o *.rpa)."
+                    }
+                    if (extra.enabled) {
+                        progress(80, "Agregando archivos extra (traducciones/mods)")
+                        extra.forEach { rel, open ->
+                            if (RenpyPrep.keepFile(rel)) writeEntry(out, apkPath(rel), rel, open)
+                        }
                     }
                 }
             }
@@ -132,6 +142,7 @@ class RenpyApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
             progress(100, "APK listo")
             return signed
         } finally {
+            extra.close()
             prep.release()
         }
     }

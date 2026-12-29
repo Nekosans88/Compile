@@ -14,8 +14,16 @@ class ApkPackager(private val ctx: Context, private val cfg: PortConfig, private
     private val nativeDir get() = File(ctx.applicationInfo.nativeLibraryDir)
     private val work = File(ctx.filesDir, "work").apply { deleteRecursively(); mkdirs() }
     private val hasOverlay = runCatching { ctx.assets.list("overlay")?.contains("overlay.dex") == true }.getOrDefault(false)
+    private var extraConflicts: Set<String> = emptySet()
 
     fun build(progress: (Int, String) -> Unit): File {
+        val extra = ExtraOverlay(ctx, cfg)
+        extra.prepare()
+        extraConflicts = extra.conflicts()
+        return try { build(progress, extra) } finally { extra.close() }
+    }
+
+    private fun build(progress: (Int, String) -> Unit, extra: ExtraOverlay): File {
         progress(5, "Buscando plantilla Unity ${info.unityVersion}")
         val tpl = File(ctx.filesDir, "templates/${info.unityVersion}-${info.backend.name.lowercase()}.zip")
         require(tpl.exists()) {
@@ -36,6 +44,10 @@ class ApkPackager(private val ctx: Context, private val cfg: PortConfig, private
             ZipFile(manifestApk).use { z -> z.getEntry("AndroidManifest.xml")?.let { copyEntry(z, it, out) } }
 
             if (cfg.sourceIsZip) addGameFromZip(out) else addGameFromFolder(out)
+            if (extra.enabled) {
+                progress(58, "Agregando archivos extra (traducciones/mods)")
+                extra.forEach { rel, open -> open().use { writeAsset(out, rel, it) } }
+            }
 
             out.putNextEntry(ZipEntry("assets/touch_layout.json"))
             out.write(Json.encodeToString(ListSerializer(TouchButton.serializer()), cfg.buttons).toByteArray())
@@ -108,7 +120,7 @@ class ApkPackager(private val ctx: Context, private val cfg: PortConfig, private
                 val name = f.name ?: return@forEach
                 val r = if (rel.isEmpty()) name else "$rel/$name"
                 if (f.isDirectory) walk(f, r)
-                else if (PcPaths.keep(r, info.backend)) {
+                else if (PcPaths.keep(r, info.backend) && r.lowercase() !in extraConflicts) {
                     ctx.contentResolver.openInputStream(f.uri)!!.use { writeAsset(out, r, it) }
                 }
             }
@@ -125,7 +137,7 @@ class ApkPackager(private val ctx: Context, private val cfg: PortConfig, private
                 while (e != null) {
                     if (!e.isDirectory) {
                         val rel = PcPaths.relUnderData(e.name)
-                        if (rel != null && PcPaths.keep(rel, info.backend) && seen.add(rel)) {
+                        if (rel != null && PcPaths.keep(rel, info.backend) && rel.lowercase() !in extraConflicts && seen.add(rel)) {
                             writeAsset(out, rel, zis)
                         }
                     }
@@ -150,7 +162,7 @@ class ApkPackager(private val ctx: Context, private val cfg: PortConfig, private
         while (true) {
             val n = input.read(tmp)
             if (n < 0) break
-            if (buf.size() + n > 24 * 1024 * 1024) { over = true; break }
+            if (buf.size() + n > ImageOptimizer.MAX_BYTES) { over = true; break }
             buf.write(tmp, 0, n)
         }
         out.putNextEntry(ZipEntry(path))

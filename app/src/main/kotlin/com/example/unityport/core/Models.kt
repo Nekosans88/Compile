@@ -19,7 +19,9 @@ enum class Backend { MONO, IL2CPP, UNKNOWN }
     val sourceIsApk: Boolean = false,
     val sourceIsZip: Boolean = false,
     val quality: Quality = Quality.MEDIUM,
-    val buttons: List<TouchButton> = Presets.UNITY
+    val buttons: List<TouchButton> = Presets.UNITY,
+    val extraUri: String? = null,
+    val extraIsZip: Boolean = false
 )
 
 data class UnityInfo(

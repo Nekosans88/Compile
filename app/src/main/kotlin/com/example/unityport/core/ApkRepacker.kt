@@ -16,8 +16,16 @@ import java.util.zip.*
  */
 class ApkRepacker(private val ctx: Context, private val cfg: PortConfig) {
     private val nativeDir get() = File(ctx.applicationInfo.nativeLibraryDir)
+    private var extraConflicts: Set<String> = emptySet()
 
     fun build(progress: (Int, String) -> Unit): File {
+        val extra = ExtraOverlay(ctx, cfg)
+        extra.prepare()
+        extraConflicts = extra.conflicts()
+        return try { build(progress, extra) } finally { extra.close() }
+    }
+
+    private fun build(progress: (Int, String) -> Unit, extra: ExtraOverlay): File {
         val work = File(ctx.filesDir, "work").apply { deleteRecursively(); mkdirs() }
         val src = File(work, "source.apk")
         progress(5, "Copiando APK original")
@@ -29,10 +37,15 @@ class ApkRepacker(private val ctx: Context, private val cfg: PortConfig) {
         ZipOutputStream(unsigned.outputStream().buffered(1 shl 16)).use { out ->
             ZipFile(src).use { z ->
                 z.entries().asSequence()
-                    .filter { !it.name.startsWith("META-INF/") && it.name != "assets/touch_layout.json" }
+                    .filter { e ->
+                        if (e.name.startsWith("META-INF/") || e.name == "assets/touch_layout.json") return@filter false
+                        if (e.name.startsWith("assets/bin/Data/") &&
+                            e.name.removePrefix("assets/bin/Data/").lowercase() in extraConflicts) return@filter false
+                        true
+                    }
                     .forEach { e ->
                         if (cfg.quality != Quality.HIGH && ImageOptimizer.isImage(e.name) &&
-                            e.size in 1..(24 * 1024 * 1024)) {
+                            e.size in 1..ImageOptimizer.MAX_BYTES) {
                             val raw = z.getInputStream(e).use { it.readBytes() }
                             val opt = ImageOptimizer.optimize(raw, e.name, cfg.quality)
                             if (opt !== raw) {
@@ -45,15 +58,34 @@ class ApkRepacker(private val ctx: Context, private val cfg: PortConfig) {
                         out.putNextEntry(ne); z.getInputStream(e).use { it.copyTo(out) }; out.closeEntry()
                     }
             }
+            if (extra.enabled) {
+                progress(55, "Agregando archivos extra (traducciones/mods)")
+                extra.forEach { rel, open ->
+                    out.putNextEntry(ZipEntry("assets/bin/Data/$rel"))
+                    open().use { it.copyTo(out) }
+                    out.closeEntry()
+                }
+            }
             out.putNextEntry(ZipEntry("assets/touch_layout.json")); out.write(layout); out.closeEntry()
             out.putNextEntry(ZipEntry("assets/unityport_quality.txt")); out.write(cfg.quality.name.lowercase().toByteArray()); out.closeEntry()
             ctx.assets.list("overlay")?.filter { !it.endsWith(".dex") }?.forEach { n ->
-                val bytes = ctx.assets.open("overlay/$n").readBytes()
-                val e = if (n.endsWith(".so")) ZipEntry("lib/arm64-v8a/$n").apply {
-                    method = ZipEntry.STORED; size = bytes.size.toLong(); compressedSize = size
-                    crc = CRC32().also { it.update(bytes) }.value
-                } else ZipEntry("assets/overlay/$n")
-                out.putNextEntry(e); out.write(bytes); out.closeEntry()
+                if (n.endsWith(".so")) {
+                    val c = CRC32(); var size = 0L
+                    ctx.assets.open("overlay/$n").use { ins ->
+                        val buf = ByteArray(1 shl 16)
+                        while (true) { val r = ins.read(buf); if (r < 0) break; c.update(buf, 0, r); size += r }
+                    }
+                    val e = ZipEntry("lib/arm64-v8a/$n").apply {
+                        method = ZipEntry.STORED; this.size = size; compressedSize = size; crc = c.value
+                    }
+                    out.putNextEntry(e)
+                    ctx.assets.open("overlay/$n").use { it.copyTo(out) }
+                    out.closeEntry()
+                } else {
+                    out.putNextEntry(ZipEntry("assets/overlay/$n"))
+                    ctx.assets.open("overlay/$n").use { it.copyTo(out) }
+                    out.closeEntry()
+                }
             }
         }
         src.delete()

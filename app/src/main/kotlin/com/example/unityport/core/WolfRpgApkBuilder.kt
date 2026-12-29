@@ -61,6 +61,12 @@ class WolfRpgApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
     }
 
     fun build(progress: (Int, String) -> Unit): File {
+        val extra = ExtraOverlay(ctx, cfg)
+        extra.prepare()
+        return try { build(progress, extra) } finally { extra.close() }
+    }
+
+    private fun build(progress: (Int, String) -> Unit, extra: ExtraOverlay): File {
         val engine = findEngine(ctx) ?: error(
             "No se encontró el motor Wolfrium. Instala Wolfrium (org.wolfnative.library) o importa su APK en Plantillas.")
         require(validate(engine)) { "El APK del motor Wolfrium no es válido." }
@@ -117,14 +123,17 @@ class WolfRpgApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
                 progress(30, "Empaquetando el juego")
                 // Empaqueta el juego en assets/game/...
                 var count = 0
+                val extraConflicts = extra.conflicts()
                 if (cfg.sourceIsZip) {
                     val tmp = File(work, "game_src.zip")
                     ctx.contentResolver.openInputStream(android.net.Uri.parse(cfg.gameTreeUri))!!.use { i -> tmp.outputStream().use { i.copyTo(it) } }
                     ZipFile(tmp).use { z ->
                         z.entries().asSequence().forEach { e ->
                             if (e.isDirectory) return@forEach
+                            val rel = e.name.replace('\\', '/')
+                            if (rel.lowercase() in extraConflicts) return@forEach
                             val entry = e
-                            val path = "assets/game/${e.name}"
+                            val path = "assets/game/$rel"
                             out.putNextEntry(ZipEntry(path))
                             z.getInputStream(entry).use { it.copyTo(out) }
                             out.closeEntry()
@@ -138,7 +147,7 @@ class WolfRpgApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
                             val name = f.name ?: return@forEach
                             val r = if (rel.isEmpty()) name else "$rel/$name"
                             if (f.isDirectory) walk(f, r)
-                            else {
+                            else if (r.lowercase() !in extraConflicts) {
                                 out.putNextEntry(ZipEntry("assets/game/$r"))
                                 ctx.contentResolver.openInputStream(f.uri)!!.use { it.copyTo(out) }
                                 out.closeEntry()
@@ -147,6 +156,15 @@ class WolfRpgApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
                         }
                     }
                     walk(root, "")
+                }
+                if (extra.enabled) {
+                    progress(55, "Agregando archivos extra (traducciones/mods)")
+                    extra.forEach { rel, open ->
+                        out.putNextEntry(ZipEntry("assets/game/$rel"))
+                        open().use { it.copyTo(out) }
+                        out.closeEntry()
+                        count++
+                    }
                 }
                 progress(50, "Juego empaquetado: $count archivos")
             }

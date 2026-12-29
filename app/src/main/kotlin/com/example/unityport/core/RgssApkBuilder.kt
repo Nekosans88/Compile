@@ -71,8 +71,11 @@ class RgssApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
         // Carpeta de trabajo propia de esta compilación: dos ejecuciones no se borran archivos entre sí.
         val workRoot = File(ctx.filesDir, "work_rgss").apply { mkdirs() }
         val work = File.createTempFile("run_", "", workRoot).apply { delete(); mkdirs() }
+        val extra = ExtraOverlay(ctx, cfg)
         try {
             val prep = RgssPrep(ctx, cfg)
+            extra.prepare()
+            val extraConflicts = extra.conflicts()
             val unsigned = File(work, "unsigned.apk")
             val version = System.currentTimeMillis().toString()
 
@@ -120,6 +123,7 @@ class RgssApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
                     val seen = HashSet<String>()
                     val total = prep.forEachGameFile { rel, open ->
                         val path = "assets/game/$rel"
+                        if (rel.lowercase() in extraConflicts) return@forEachGameFile
                         if (!seen.add(path)) return@forEachGameFile
                         rels += rel
                         if (rel.equals("Game.ini", true)) {
@@ -130,6 +134,17 @@ class RgssApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
                         tick(rel, progress)
                     }
                     check(total > 0) { "No se encontró un juego de RPG Maker XP/VX/VX Ace en lo elegido." }
+
+                    if (extra.enabled) {
+                        progress(60, "Agregando archivos extra (traducciones/mods)")
+                        extra.forEach { rel, open ->
+                            val path = "assets/game/$rel"
+                            if (seen.add(path)) {
+                                writeEntry(out, path, rel, open)
+                                tick(rel, progress)
+                            }
+                        }
+                    }
 
                     var rtpIncluded = ""
                     val rtp = prep.rtpNameFor(ini, rels)
@@ -172,6 +187,7 @@ class RgssApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
             progress(100, "APK listo")
             return signed
         } finally {
+            extra.close()
             runCatching { work.deleteRecursively() }
             val cutoff = System.currentTimeMillis() - 24L * 3600_000
             workRoot.listFiles()?.forEach { d -> if (d != work && d.lastModified() < cutoff) runCatching { d.deleteRecursively() } }

@@ -47,6 +47,10 @@ fun PortScreen(vm: PortViewModel) {
     val pickRtp = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { u -> u?.let(vm::setRtp) }
     val pickEngine = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> u?.let(vm::importEngine) }
     val pickWolf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> u?.let(vm::importWolfEngine) }
+    val pickExtraDir = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { u ->
+        u?.let { ctx.contentResolver.takePersistableUriPermission(it, 1); vm.setExtraDir(it) } }
+    val pickExtraZip = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
+        u?.let { ctx.contentResolver.takePersistableUriPermission(it, 1); vm.setExtraZip(it) } }
     val pickIcon = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { vm.setIcon(it) }
     val pickBg = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u -> u?.let(vm::setBackground) }
 
@@ -201,6 +205,19 @@ fun PortScreen(vm: PortViewModel) {
                     Button(onClick = { pickZip.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }) { Text("ZIP de juego PC (.zip)") }
                     Button(onClick = { pickApk.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }) { Text("APK de Android (Mono o IL2CPP)") }
                     s.treeUri?.let { Text((if (s.sourceIsApk) "APK: " else if (s.sourceIsZip) "ZIP: " else "Carpeta: ") + (it.lastPathSegment ?: it.toString())) }
+                    Text("Archivos extra (traducciones, mods)")
+                    Text("Se fusionan en la raíz del juego y reemplazan los archivos con el mismo nombre.", style = MaterialTheme.typography.bodySmall)
+                    Text("Ruta según el motor: Ren'Py relativo a game/; RPG Maker a la raíz; web a la carpeta de index.html; Unity a *_Data; WOLF a la raíz del juego.", style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { pickExtraDir.launch(null) }) { Text("Carpeta extra") }
+                        OutlinedButton(onClick = { pickExtraZip.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }) { Text("ZIP extra") }
+                    }
+                    s.extraUri?.let {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text((if (s.extraIsZip) "Extra ZIP: " else "Extra carpeta: ") + (it.lastPathSegment ?: it.toString()), Modifier.weight(1f))
+                            TextButton(onClick = vm::clearExtra) { Text("Quitar") }
+                        }
+                    }
                     OutlinedTextField(s.name, vm::setName, label = { Text("Nombre") }, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(s.pkg, vm::setPkg, label = { Text("Paquete") }, modifier = Modifier.fillMaxWidth())
                     OutlinedButton(onClick = { pickIcon.launch("image/*") }) { Text(if (s.iconUri == null) "Elegir icono" else "Icono ✓") }

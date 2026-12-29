@@ -167,12 +167,12 @@ class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
                 while (true) {
                     val n = ins.read(tmp)
                     if (n < 0) break
-                    buf.write(tmp, 0, n)
-                    if (buf.size() > 16_000_000) { // imagen muy grande: se comprime normal para no gastar memoria
-                        out.putNextEntry(ZipEntry(path)); buf.writeTo(out); ins.copyTo(out); out.closeEntry()
+                    if (buf.size() + n > ImageOptimizer.MAX_BYTES) { // imagen muy grande: se comprime normal para no gastar memoria
+                        out.putNextEntry(ZipEntry(path)); buf.writeTo(out); out.write(tmp, 0, n); ins.copyTo(out); out.closeEntry()
                         big = true
                         break
                     }
+                    buf.write(tmp, 0, n)
                 }
             }
             if (big) return
@@ -206,10 +206,13 @@ class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
     }
 
     fun build(progress: (Int, String) -> Unit): File {
+        val extra = ExtraOverlay(ctx, cfg)
         try {
             require(ctx.assets.list("overlay")?.contains("overlay.dex") == true) {
                 "El módulo de ejecución web no está en esta compilación de la app (revisa el paso \"Compilar overlay\" en Actions)."
             }
+            extra.prepare()
+            val extraConflicts = extra.conflicts()
             val pkg = cfg.packageName
             val buttons = if (cfg.buttons == Presets.UNITY) (if (kind == WebKind.TYRANO) Presets.NOVEL else Presets.RPG) else cfg.buttons
 
@@ -260,16 +263,26 @@ class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
                 }
                 val a = archive
                 if (a != null) {
-                    a.names.forEach { n -> if (n.startsWith(prefix)) add(n.removePrefix(prefix)) { a.open(n) } }
+                    a.names.forEach { n ->
+                        if (n.startsWith(prefix)) {
+                            val rel = n.removePrefix(prefix)
+                            if (rel.lowercase() !in extraConflicts) add(rel) { a.open(n) }
+                        }
+                    }
                 } else {
                     fun walk(d: DocumentFile, rel: String) {
                         d.listFiles().forEach { f ->
                             val name = f.name ?: return@forEach
                             val r = if (rel.isEmpty()) name else "$rel/$name"
-                            if (f.isDirectory) walk(f, r) else add(r) { ctx.contentResolver.openInputStream(f.uri)!! }
+                            if (f.isDirectory) walk(f, r)
+                            else if (r.lowercase() !in extraConflicts) add(r) { ctx.contentResolver.openInputStream(f.uri)!! }
                         }
                     }
                     walk(folderRoot!!, "")
+                }
+                if (extra.enabled) {
+                    progress(66, "Agregando archivos extra (traducciones/mods)")
+                    extra.forEach { rel, open -> add(rel, open) }
                 }
             }
 
@@ -286,6 +299,7 @@ class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
             progress(100, "APK listo")
             return signed
         } finally {
+            extra.close()
             release()
         }
     }

@@ -9,7 +9,8 @@ import kotlin.math.roundToInt
 
 /** Reduce imágenes sueltas (PNG/JPEG) según la calidad gráfica elegida. */
 object ImageOptimizer {
-    private const val MAX_BYTES = 24 * 1024 * 1024
+    /** Tamaño máximo de una imagen que se carga en memoria para reducirla. */
+    const val MAX_BYTES = 16 * 1024 * 1024
 
     fun isImage(rel: String): Boolean {
         val ext = rel.substringAfterLast('.', "").lowercase()
