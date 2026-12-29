@@ -1,9 +1,12 @@
 package com.example.unityport.ui
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
+import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.work.ExistingWorkPolicy
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.example.unityport.core.*
@@ -13,6 +16,7 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.util.UUID
 
 data class UiState(
     val treeUri: Uri? = null, val pkg: String = "com.port.mygame", val name: String = "My Game",
@@ -20,7 +24,8 @@ data class UiState(
     val buttons: List<TouchButton> = PortConfig("", "", "").buttons,
     val sourceIsApk: Boolean = false, val sourceIsZip: Boolean = false,
     val extraUri: Uri? = null, val extraIsZip: Boolean = false,
-    val running: Boolean = false, val pct: Int = 0, val msg: String = "", val error: String? = null, val note: String? = null, val apk: File? = null
+    val running: Boolean = false, val pct: Int = 0, val msg: String = "", val error: String? = null, val note: String? = null, val apk: File? = null,
+    val queue: List<BuildJob> = emptyList(), val freeBytes: Long = 0L
 )
 
 /** mode: 0 sistema, 1 oscuro, 2 claro. bgStamp = 0 si no hay fondo. */
@@ -29,6 +34,62 @@ data class Look(val mode: Int = 1, val bgStamp: Long = 0L, val dim: Float = 0.55
 class PortViewModel(app: Application) : AndroidViewModel(app) {
     private val _s = MutableStateFlow(UiState()); val state = _s.asStateFlow()
     private val wm = WorkManager.getInstance(app)
+
+    init {
+        _s.update { it.copy(queue = BuildQueue.load(app), freeBytes = Storage.freeBytes(app)) }
+        viewModelScope.launch {
+            wm.getWorkInfosByTagFlow(PortWorker.TAG).collect { infos -> syncQueue(infos) }
+        }
+    }
+
+    /** Sincroniza la cola guardada con el estado real de WorkManager (sobrevive cierres de la app). */
+    private fun syncQueue(infos: List<WorkInfo>) {
+        val app = getApplication<Application>()
+        val jobs = BuildQueue.load(app)
+        val byId = infos.associateBy { w -> w.tags.firstOrNull { it.startsWith(PortWorker.JOB_TAG) }?.removePrefix(PortWorker.JOB_TAG).orEmpty() }
+        var changed = false
+        val updated = jobs.map { j ->
+            val w = byId[j.id]
+            if (w == null) {
+                if (j.state == "QUEUED" || j.state == "RUNNING") {
+                    changed = true
+                    j.copy(state = "CANCELLED", error = "La tarea se interrumpi\u00f3 o se cancel\u00f3.", finishedAt = System.currentTimeMillis())
+                } else j
+            } else when (w.state) {
+                WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED ->
+                    if (j.state != "QUEUED") { changed = true; j.copy(state = "QUEUED", pct = 0, msg = "En cola", error = null) } else j
+                WorkInfo.State.RUNNING -> {
+                    val pct = w.progress.getInt(PortWorker.KEY_PCT, j.pct)
+                    val msg = w.progress.getString(PortWorker.KEY_MSG) ?: j.msg
+                    if (j.state != "RUNNING" || j.pct != pct || j.msg != msg) { changed = true; j.copy(state = "RUNNING", pct = pct, msg = msg) } else j
+                }
+                WorkInfo.State.SUCCEEDED ->
+                    if (j.state != "DONE") { changed = true; j.copy(state = "DONE", pct = 100, msg = "Listo", apk = w.outputData.getString(PortWorker.KEY_APK), note = w.outputData.getString(PortWorker.KEY_NOTE), error = null, finishedAt = System.currentTimeMillis()) } else j
+                WorkInfo.State.FAILED ->
+                    if (j.state != "FAILED") { changed = true; j.copy(state = "FAILED", error = w.outputData.getString(PortWorker.KEY_ERR) ?: "Error desconocido", finishedAt = System.currentTimeMillis()) } else j
+                WorkInfo.State.CANCELLED ->
+                    if (j.state != "CANCELLED") { changed = true; j.copy(state = "CANCELLED", error = "Cancelado", finishedAt = System.currentTimeMillis()) } else j
+            }
+        }
+        if (changed) BuildQueue.save(app, updated)
+        val activeInfos = infos.filter { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
+        val running = activeInfos.firstOrNull { it.state == WorkInfo.State.RUNNING }
+        val active = running ?: activeInfos.firstOrNull()
+        val done = updated.lastOrNull { it.state == "DONE" && it.apk != null }
+        val newFail = updated.lastOrNull { j -> j.state == "FAILED" && jobs.firstOrNull { it.id == j.id }?.state != "FAILED" }
+        _s.update { st ->
+            st.copy(
+                queue = updated,
+                running = active != null,
+                pct = if (running != null) running.progress.getInt(PortWorker.KEY_PCT, st.pct) else if (active != null) 0 else st.pct,
+                msg = if (running != null) running.progress.getString(PortWorker.KEY_MSG) ?: st.msg else if (active != null) "En cola" else st.msg,
+                apk = done?.apk?.let { File(it) } ?: st.apk,
+                note = if (done != null) done.note else st.note,
+                error = newFail?.error ?: st.error,
+                freeBytes = Storage.freeBytes(app)
+            )
+        }
+    }
 
     private val prefs = app.getSharedPreferences("look", 0)
     private val _look = MutableStateFlow(Look(prefs.getInt("mode", 1), prefs.getLong("bg", 0L), prefs.getFloat("dim", 0.55f)))
@@ -217,26 +278,52 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun start() {
+        val app = getApplication<Application>()
         val s = _s.value
         val validPkg = Regex("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$").matches(s.pkg)
         if (s.treeUri == null || !validPkg) { _s.update { it.copy(error = "Carpeta o paquete inválido") }; return }
+        Storage.spaceMessage(app, s.treeUri)?.let { warn ->
+            _s.update { it.copy(error = warn, freeBytes = Storage.freeBytes(app)) }
+            return
+        }
         val cfg = PortConfig(gameTreeUri = s.treeUri.toString(), packageName = s.pkg, appName = s.name, iconUri = s.iconUri?.toString(),
             sourceIsApk = s.sourceIsApk, sourceIsZip = s.sourceIsZip, quality = s.quality, buttons = s.buttons,
             extraUri = s.extraUri?.toString(), extraIsZip = s.extraIsZip)
-        val req = PortWorker.request(Json.encodeToString(PortConfig.serializer(), cfg))
-        wm.enqueue(req)
-        _s.update { it.copy(running = true, error = null, apk = null, note = null, pct = 0) }
-        viewModelScope.launch {
-            wm.getWorkInfoByIdFlow(req.id).filterNotNull().collect { w ->
-                when (w.state) {
-                    WorkInfo.State.RUNNING -> _s.update { it.copy(pct = w.progress.getInt(PortWorker.KEY_PCT, it.pct), msg = w.progress.getString(PortWorker.KEY_MSG) ?: it.msg) }
-                    WorkInfo.State.SUCCEEDED -> _s.update { it.copy(running = false, pct = 100,
-                        apk = w.outputData.getString(PortWorker.KEY_APK)?.let { p -> File(p) }, note = w.outputData.getString(PortWorker.KEY_NOTE)) }
-                    WorkInfo.State.FAILED -> _s.update { it.copy(running = false, error = w.outputData.getString(PortWorker.KEY_ERR)) }
-                    else -> {}
-                }
-            }
-        }
+        val cfgJson = Json.encodeToString(PortConfig.serializer(), cfg)
+        val job = BuildJob(id = UUID.randomUUID().toString(), cfgJson = cfgJson, name = s.name.ifBlank { s.pkg }, pkg = s.pkg)
+        BuildQueue.add(app, job)
+        val req = PortWorker.request(cfgJson, job.id)
+        wm.beginUniqueWork(PortWorker.QUEUE, ExistingWorkPolicy.APPEND_OR_REPLACE, req).enqueue()
+        _s.update { it.copy(error = null, apk = null, note = null, freeBytes = Storage.freeBytes(app), queue = BuildQueue.load(app)) }
     }
     fun install() = _s.value.apk?.let { ApkInstaller.install(getApplication(), it) }
+    fun installJob(job: BuildJob) { job.apk?.let { ApkInstaller.install(getApplication(), File(it)) } }
+
+    fun removeJob(id: String) {
+        val app = getApplication<Application>()
+        val job = _s.value.queue.firstOrNull { it.id == id } ?: return
+        if (job.state == "QUEUED" || job.state == "RUNNING") return
+        BuildQueue.remove(app, id)
+        _s.update { it.copy(queue = BuildQueue.load(app)) }
+    }
+
+    fun clearFinishedJobs() {
+        val app = getApplication<Application>()
+        BuildQueue.clearFinished(app)
+        _s.update { it.copy(queue = BuildQueue.load(app)) }
+    }
+
+    /** Exporta el registro del build y abre el menú de compartir de Android. */
+    fun shareLog(job: BuildJob) {
+        val app = getApplication<Application>()
+        val f = BuildLog.export(app, job.id, job.name) ?: return
+        val uri = FileProvider.getUriForFile(app, app.packageName + ".files", f)
+        val i = Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .putExtra(Intent.EXTRA_SUBJECT, "Registro de build: ${job.name}")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        runCatching {
+            app.startActivity(Intent.createChooser(i, "Compartir registro").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
 }

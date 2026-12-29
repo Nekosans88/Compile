@@ -24,12 +24,16 @@ object Storage {
     }.getOrDefault(Long.MAX_VALUE)
 
     /** El APK se arma en el almacenamiento interno: copia, sin firmar, alineado y firmado. */
-    fun requireSpaceFor(ctx: Context, uri: Uri) {
+    fun spaceMessage(ctx: Context, uri: Uri): String? {
         val src = sourceSize(ctx, uri)
         val needed = if (src != null) src * 3 + 64 * MB else 128 * MB
         val free = freeBytes(ctx)
-        if (free < needed)
-            error("No hay espacio suficiente: se necesitan unos ${fmt(needed)} y quedan ${fmt(free)}. Libera espacio e inténtalo otra vez.")
+        return if (free < needed)
+            "No hay espacio suficiente: se necesitan unos ${fmt(needed)} y quedan ${fmt(free)}. Libera espacio e inténtalo otra vez." else null
+    }
+
+    fun requireSpaceFor(ctx: Context, uri: Uri) {
+        spaceMessage(ctx, uri)?.let { error(it) }
     }
 
     /** True si el error es por falta de espacio (ENOSPC), aunque venga envuelto en otra excepción. */

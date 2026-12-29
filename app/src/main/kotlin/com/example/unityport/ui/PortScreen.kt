@@ -24,7 +24,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.unityport.core.Background
+import com.example.unityport.core.BuildJob
 import com.example.unityport.core.Quality
+import com.example.unityport.core.Storage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -229,14 +231,50 @@ fun PortScreen(vm: PortViewModel) {
                     ButtonEditor(s, vm)
                     if (s.running) { LinearProgressIndicator(progress = { s.pct / 100f }, Modifier.fillMaxWidth()); Text("${s.pct}% · ${s.msg}") }
                     s.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    Button(onClick = vm::start, enabled = !s.running, modifier = Modifier.fillMaxWidth()) { Text("Crear APK") }
+                    Text("Espacio libre: " + Storage.fmt(s.freeBytes), style = MaterialTheme.typography.bodySmall)
+                    Button(onClick = vm::start, modifier = Modifier.fillMaxWidth()) { Text("Crear APK") }
                     s.note?.let { Text(it) }
                     if (s.apk != null) Button(onClick = vm::install, modifier = Modifier.fillMaxWidth()) { Text("Instalar") }
                 }
+                if (s.queue.isNotEmpty()) QueuePanel(s, vm)
                 Spacer(Modifier.height(16.dp))
             }
         }
     }
+}
+
+@Composable
+private fun QueuePanel(s: UiState, vm: PortViewModel) {
+    Panel {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Cola de builds", Modifier.weight(1f))
+            TextButton(onClick = vm::clearFinishedJobs) { Text("Limpiar terminados") }
+        }
+        Text("Los builds se hacen en orden aunque cierres la app.", style = MaterialTheme.typography.bodySmall)
+        s.queue.forEach { j ->
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(j.name + " · " + j.pkg, style = MaterialTheme.typography.bodyMedium)
+                Text(jobLabel(j) + (if (j.state == "RUNNING" && j.msg.isNotEmpty()) " · " + j.msg else ""))
+                j.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                j.note?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (j.state == "DONE" && j.apk != null) TextButton(onClick = { vm.installJob(j) }) { Text("Instalar") }
+                    TextButton(onClick = { vm.shareLog(j) }) { Text("Compartir registro") }
+                    if (j.state != "QUEUED" && j.state != "RUNNING") TextButton(onClick = { vm.removeJob(j.id) }) { Text("Quitar") }
+                }
+            }
+            HorizontalDivider()
+        }
+    }
+}
+
+private fun jobLabel(j: BuildJob): String = when (j.state) {
+    "QUEUED" -> "En cola"
+    "RUNNING" -> "Creando\u2026 ${j.pct}%"
+    "DONE" -> "Listo"
+    "FAILED" -> "Error"
+    "CANCELLED" -> "Cancelado"
+    else -> j.state
 }
 
 /** Tarjeta semitransparente: mantiene legible el texto sobre cualquier imagen de fondo. */
