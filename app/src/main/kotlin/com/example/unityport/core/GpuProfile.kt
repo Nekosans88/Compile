@@ -52,6 +52,24 @@ object GpuProfile {
         return MALI_TIER[model] ?: -1
     }
 
+    /** Calidad aconsejada para la GPU: LOW, MEDIUM o HIGH; null si el nivel es desconocido. */
+    fun qualityForTier(tier: Int): Quality? = when {
+        tier < 0 -> null
+        tier <= 1 -> Quality.LOW
+        tier == 2 -> Quality.MEDIUM
+        else -> Quality.HIGH
+    }
+
+    /** Texto corto del nivel de GPU para mostrar en la app. */
+    fun tierLabel(tier: Int): String = when (tier) {
+        0 -> "muy débil"
+        1 -> "débil"
+        2 -> "medio"
+        3 -> "fuerte"
+        4 -> "alto"
+        else -> "desconocido"
+    }
+
     /** Nivel de la GPU: 0 muy débil, 1 débil, 2 medio, 3 fuerte, 4 alto; -1 si no se conoce. */
     fun tier(gpu: String?): Int {
         if (gpu.isNullOrBlank()) return -1

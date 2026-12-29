@@ -25,7 +25,8 @@ data class UiState(
     val sourceIsApk: Boolean = false, val sourceIsZip: Boolean = false,
     val extraUri: Uri? = null, val extraIsZip: Boolean = false,
     val running: Boolean = false, val pct: Int = 0, val msg: String = "", val error: String? = null, val note: String? = null, val apk: File? = null,
-    val queue: List<BuildJob> = emptyList(), val freeBytes: Long = 0L
+    val queue: List<BuildJob> = emptyList(), val freeBytes: Long = 0L,
+    val gpu: String? = null, val gpuTier: Int = -1, val recQuality: Quality = Quality.MEDIUM
 )
 
 /** mode: 0 sistema, 1 oscuro, 2 claro. bgStamp = 0 si no hay fondo. */
@@ -39,6 +40,13 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
         _s.update { it.copy(queue = BuildQueue.load(app), freeBytes = Storage.freeBytes(app)) }
         viewModelScope.launch {
             wm.getWorkInfosByTagFlow(PortWorker.TAG).collect { infos -> syncQueue(infos) }
+        }
+        // Tarjeta de rendimiento: nombre de la GPU, su nivel y la calidad aconsejada para este teléfono.
+        viewModelScope.launch(Dispatchers.IO) {
+            val gpu = GpuProfile.renderer()
+            val tier = GpuProfile.tier(gpu)
+            val rec = GpuProfile.qualityForTier(tier) ?: MemoryGuard.recommend(app, Quality.HIGH)
+            _s.update { it.copy(gpu = gpu, gpuTier = tier, recQuality = rec) }
         }
     }
 

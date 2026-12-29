@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.unityport.core.Background
 import com.example.unityport.core.BuildJob
+import com.example.unityport.core.GpuProfile
 import com.example.unityport.core.Quality
 import com.example.unityport.core.Storage
 import kotlinx.coroutines.Dispatchers
@@ -227,6 +228,7 @@ fun PortScreen(vm: PortViewModel) {
                     SingleChoiceSegmentedButtonRow {
                         Quality.entries.forEachIndexed { i, q -> SegmentedButton(s.quality == q, { vm.setQuality(q) }, SegmentedButtonDefaults.itemShape(i, Quality.entries.size)) { Text(q.name) } }
                     }
+                    GpuCard(s, vm)
                     Text("Controles por defecto (arrastra). Dentro del juego creado tendrás un menú ⚙ para modificarlos.")
                     ButtonEditor(s, vm)
                     if (s.running) { LinearProgressIndicator(progress = { s.pct / 100f }, Modifier.fillMaxWidth()); Text("${s.pct}% · ${s.msg}") }
@@ -275,6 +277,21 @@ private fun jobLabel(j: BuildJob): String = when (j.state) {
     "FAILED" -> "Error"
     "CANCELLED" -> "Cancelado"
     else -> j.state
+}
+
+/** Tarjeta de rendimiento: GPU del teléfono, su nivel y la calidad aconsejada. */
+@Composable
+private fun GpuCard(s: UiState, vm: PortViewModel) {
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f), shape = RoundedCornerShape(12.dp)) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Rendimiento del teléfono", style = MaterialTheme.typography.titleSmall)
+            Text("GPU: " + (s.gpu ?: "no se pudo leer"), style = MaterialTheme.typography.bodySmall)
+            Text("Nivel: " + GpuProfile.tierLabel(s.gpuTier), style = MaterialTheme.typography.bodySmall)
+            Text("Calidad recomendada: " + s.recQuality.name + if (s.quality == s.recQuality) " (en uso)" else "",
+                style = MaterialTheme.typography.bodySmall)
+            if (s.quality != s.recQuality) TextButton(onClick = { vm.setQuality(s.recQuality) }) { Text("Usar recomendada") }
+        }
+    }
 }
 
 /** Tarjeta semitransparente: mantiene legible el texto sobre cualquier imagen de fondo. */
