@@ -41,7 +41,7 @@ jobs:
 
       - name: SDK de Android (plataforma que pide RAPT)
         run: |
-          PLATFORM=$(grep -oE 'platforms;android-[0-9]+' renpy/rapt/buildlib/rapt/install_sdk.py | head -1 | sed 's/^platforms;//')
+          PLATFORM=$(grep -oE 'platforms;android-[0-9]+' renpy/rapt/buildlib/rapt/install_sdk.py | head -1)
           echo "PLATFORM=$PLATFORM" >> "$GITHUB_ENV"
           echo "Plataforma requerida por RAPT: $PLATFORM"
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
