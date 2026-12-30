@@ -139,7 +139,7 @@ public class WebGameActivity extends Activity {
         fpsView.setTextSize(12);
         fpsView.setBackgroundColor(0x99000000);
         fpsView.setPadding(dp(10), dp(6), dp(10), dp(6));
-        fpsView.setText("-- FPS");
+        fpsView.setText("-- FPS · -- ms · -- MB");
         FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         flp.setMargins(0, dp(8), 0, 0);
@@ -196,6 +196,7 @@ public class WebGameActivity extends Activity {
         fpsEnabled = prefs.getBoolean("fps", false) && !lite;
         logEnabled = prefs.getBoolean("log", true) && !lite;
         fpsView.setVisibility(fpsEnabled ? View.VISIBLE : View.GONE);
+        if (fpsEnabled) fpsView.setText(PerfHud.text(0, 0));
         badge.setVisibility(logEnabled ? View.VISIBLE : View.GONE);
         WindowManager.LayoutParams lp = getWindow().getAttributes();
         lp.preferredRefreshRate = prefs.getBoolean("hz60", true) ? 60f : 0f;
@@ -208,15 +209,27 @@ public class WebGameActivity extends Activity {
         }
     }
 
-    /** Puente con JavaScript: recibe los FPS reales del bucle del juego (requestAnimationFrame). */
+    /** Puente con JavaScript: recibe los FPS y el tiempo de frame reales del bucle del juego (rAF). */
     private final class Bridge {
         @JavascriptInterface public boolean fpsOn() { return fpsEnabled; }
-        @JavascriptInterface public void fps(final int n) {
-            runOnUiThread(() -> {
-                fpsView.setText(n + " FPS");
-                fpsView.setTextColor(n >= 55 ? 0xFF7CFC7C : n >= 30 ? 0xFFFFD54F : 0xFFFF6E6E);
-            });
+        @JavascriptInterface public void perf(final int fps, final double frameMs) {
+            showPerf(fps, frameMs);
         }
+        /** Compatibilidad con el contador anterior (solo FPS). */
+        @JavascriptInterface public void fps(final int n) {
+            showPerf(n, n > 0 ? 1000.0 / n : 0);
+        }
+    }
+
+    /** Lee la memoria fuera del hilo principal y actualiza el HUD. */
+    private void showPerf(final double fps, final double frameMs) {
+        final String line = PerfHud.text(fps, frameMs);
+        final int color = PerfHud.color(fps);
+        runOnUiThread(() -> {
+            if (fpsView == null) return;
+            fpsView.setText(line);
+            fpsView.setTextColor(color);
+        });
     }
 
     // ---------- mandos inal\u00E1mbricos ----------
@@ -441,9 +454,10 @@ public class WebGameActivity extends Activity {
         + "if(o===undefined||o===null||typeof o==='boolean'){o={capture:!!o,passive:false}}"
         + "else if(typeof o==='object'){o=Object.assign({},o,{passive:false})}}"
         + "return a.call(this,t,f,o)}})();"
-        + "(function(){var n=0,t=performance.now();function f(now){n++;if(now-t>=1000){"
-        + "try{if(UnityPortBridge.fpsOn())UnityPortBridge.fps(Math.round(n*1000/(now-t)))}catch(e){}"
-        + "n=0;t=now}requestAnimationFrame(f)}requestAnimationFrame(f)})();"
+        + "(function(){var n=0,t=performance.now(),last=0,acc=0;function f(now){n++;if(last>0)acc+=now-last;last=now;"
+        + "if(now-t>=1000){var a=n>1?acc/(n-1):0;"
+        + "try{if(UnityPortBridge.fpsOn())UnityPortBridge.perf(Math.round(n*1000/(now-t)),a)}catch(e){}"
+        + "n=0;acc=0;t=now;last=0}requestAnimationFrame(f)}requestAnimationFrame(f)})();"
         + "try{Object.defineProperty(navigator,'getGamepads',{value:function(){return []}})}catch(e){}</script>";
 
     /** Inserta el fragmento justo despu\u00E9s de <head ...> sin re-codificar el texto del juego. */

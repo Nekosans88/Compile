@@ -465,7 +465,7 @@ final class ControlsOverlay extends FrameLayout {
 
         if (cb != null) {
             if (cb.fpsSupported()) {
-                labels.add("Contador de FPS: " + onOff(flag("fps", false)));
+                labels.add("HUD de rendimiento (FPS, tiempo de frame, memoria): " + onOff(flag("fps", false)));
             acts.add(() -> toggle("fps", false));
             }
             if (cb.logSupported()) {
@@ -473,7 +473,7 @@ final class ControlsOverlay extends FrameLayout {
             acts.add(() -> toggle("log", true));
             }
             if (cb.fpsSupported()) {
-                labels.add("Modo ligero (sin FPS ni registros, m\u00E1s fluido): " + onOff(flag("lite", false)));
+                labels.add("Modo ligero (sin HUD ni registros, m\u00E1s fluido): " + onOff(flag("lite", false)));
                 acts.add(() -> toggle("lite", false));
             }
             labels.add("Limitar a 60 Hz (ahorra bater\u00EDa): " + onOff(flag("hz60", true)));

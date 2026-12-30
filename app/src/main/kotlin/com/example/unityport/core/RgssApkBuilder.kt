@@ -27,6 +27,7 @@ class RgssApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
         const val ENGINE_LAUNCHER = "com.hatkid.mkxpz.launcher.LauncherActivity"
         const val NEW_LAUNCHER = "com.unityport.overlay.RgssLauncherActivity"
         const val ENGINE_MAIN = "com.hatkid.mkxpz.MainActivity"
+        const val HUD_ACTIVITY = "com.unityport.overlay.MkxpHudActivity"
 
         fun importedEngine(ctx: Context) = File(ctx.filesDir, "engines/mkxpz.apk")
 
@@ -64,9 +65,6 @@ class RgssApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
         val engine = findEngine(ctx) ?: error(
             "No se encontró el motor mkxp-z. Instala mkxp-z (${ENGINE_PKG}) o importa su APK en Plantillas.")
         require(validate(engine)) { "El APK del motor no es válido (falta libmkxp-z.so)." }
-        require(Tools.runnable(ctx, "libzipalign.so")) {
-            "Falta zipalign para esta arquitectura (${Abi.primary}); sin él Android rechaza el APK (resources.arsc)."
-        }
         val pkg = cfg.packageName
         // Carpeta de trabajo propia de esta compilación: dos ejecuciones no se borran archivos entre sí.
         val workRoot = File(ctx.filesDir, "work_rgss").apply { mkdirs() }
@@ -88,6 +86,8 @@ class RgssApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
                 edit.setApplicationLabel(cfg.appName)
                 edit.removeLauncherFilters(ENGINE_LAUNCHER)
                 edit.addLauncherActivity(NEW_LAUNCHER, cfg.appName)
+                // Subclase de la actividad del motor que añade el HUD de rendimiento (menú ⚙).
+                val hudOk = edit.duplicateActivity(ENGINE_MAIN, HUD_ACTIVITY)
                 // Icono opcional: reemplaza el del motor si se eligió uno.
                 val iconPng = AppIcon.load(ctx, cfg.iconUri)
                 val icon = TemplateIcons.plan(ctx, engine, iconPng, edit.getApplicationIconId())
@@ -171,6 +171,7 @@ class RgssApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
                         .put("rtp", rtpIncluded)
                         .put("version", version)
                     writeBytes(out, "assets/unityport_rgss.json", meta.toString().toByteArray(), stored = false)
+                    if (hudOk) writeBytes(out, "assets/unityport_hud.txt", "1".toByteArray(), stored = false)
                 }
             }
 

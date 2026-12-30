@@ -83,16 +83,17 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
         val activeInfos = infos.filter { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
         val running = activeInfos.firstOrNull { it.state == WorkInfo.State.RUNNING }
         val active = running ?: activeInfos.firstOrNull()
-        val done = updated.lastOrNull { it.state == "DONE" && it.apk != null }
-        val newFail = updated.lastOrNull { j -> j.state == "FAILED" && jobs.firstOrNull { it.id == j.id }?.state != "FAILED" }
+        val last = updated.lastOrNull()
+        val latestDone = last?.takeIf { it.state == "DONE" }
+        val newFail = last?.takeIf { j -> j.state == "FAILED" && jobs.firstOrNull { it.id == j.id }?.state != "FAILED" }
         _s.update { st ->
             st.copy(
                 queue = updated,
                 running = active != null,
                 pct = if (running != null) running.progress.getInt(PortWorker.KEY_PCT, st.pct) else if (active != null) 0 else st.pct,
                 msg = if (running != null) running.progress.getString(PortWorker.KEY_MSG) ?: st.msg else if (active != null) "En cola" else st.msg,
-                apk = done?.apk?.let { File(it) } ?: st.apk,
-                note = if (done != null) done.note else st.note,
+                apk = latestDone?.apk?.let { File(it) } ?: st.apk,
+                note = if (latestDone != null) latestDone.note else st.note,
                 error = newFail?.error ?: st.error,
                 freeBytes = Storage.freeBytes(app)
             )

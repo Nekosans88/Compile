@@ -8,6 +8,7 @@ import android.net.Uri
 import androidx.core.app.NotificationCompat
 import androidx.work.*
 import com.example.unityport.core.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -123,6 +124,12 @@ class PortWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
                 }
             }
             finish(apk)
+        } catch (e: CancellationException) {
+            log("Cancelado")
+            if (jobId.isNotEmpty()) BuildQueue.update(ctx, jobId) {
+                it.copy(state = "CANCELLED", error = "Cancelado", finishedAt = System.currentTimeMillis())
+            }
+            throw e
         } catch (e: Throwable) {
             val noSpace = Storage.isNoSpace(e)
             val msg = if (noSpace) "No hay espacio suficiente en el tel\u00e9fono. Libera espacio e int\u00e9ntalo otra vez." else (e.message ?: e.toString())

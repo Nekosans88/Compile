@@ -377,13 +377,22 @@ public final class AxmlEditor {
         }
     }
 
+    /** ¿El android:name declarado (absoluto o relativo al paquete) corresponde a la clase full? */
+    private static boolean sameClass(String declared, String pkg, String full) {
+        if (declared == null) return false;
+        if (declared.equals(full)) return true;
+        if (declared.startsWith(".")) return full.endsWith(declared);
+        if (declared.indexOf('.') < 0) return full.equals(pkg + "." + declared) || full.endsWith("." + declared);
+        return false;
+    }
+
     /** Quita de la actividad dada los intent-filter que contengan una categoría LAUNCHER. */
     public int removeLauncherFilters(String activityClass) {
         int removed = 0;
         List<Integer> acts = elements("activity");
         for (int a = acts.size() - 1; a >= 0; a--) {
             int start = acts.get(a);
-            if (!activityClass.equals(attrString(nodes.get(start), "name", true))) continue;
+            if (!sameClass(attrString(nodes.get(start), "name", true), getPackage(), activityClass)) continue;
             int end = endOf(start);
             for (int i = end - 1; i > start; i--) {
                 Node n = nodes.get(i);
@@ -420,6 +429,59 @@ public final class AxmlEditor {
     private Attr boolAttr(int nameIdx, boolean value) {
         Attr a = new Attr(); a.ns = androidUri(); a.name = nameIdx;
         a.raw = -1; a.type = T_BOOL; a.data = value ? -1 : 0; return a;
+    }
+
+    private Node copyNode(Node n) {
+        Node c = new Node();
+        c.type = n.type; c.line = n.line; c.comment = n.comment; c.ns = n.ns; c.name = n.name;
+        c.prefix = n.prefix; c.uri = n.uri;
+        for (Attr a : n.attrs) {
+            Attr b = new Attr();
+            b.ns = a.ns; b.name = a.name; b.raw = a.raw; b.type = a.type; b.data = a.data;
+            c.attrs.add(b);
+        }
+        return c;
+    }
+
+    /**
+     * Duplica la actividad srcClass (mismos atributos: proceso, orientación, cambios de configuración,
+     * metadatos) con la clase newClass, sin intent-filter y sin exportar. Devuelve false si no existe.
+     * Se usa para envolver la actividad del motor mkxp-z y añadirle el HUD de rendimiento.
+     */
+    public boolean duplicateActivity(String srcClass, String newClass) {
+        String pkg = getPackage();
+        for (int start : elements("activity")) {
+            Node src = nodes.get(start);
+            if (!sameClass(attrString(src, "name", true), pkg, srcClass)) continue;
+            Attr srcName = find(src, "name", true);
+            if (srcName == null) return false;
+            int end = endOf(start);
+            // Copia profunda del bloque <activity>...</activity>, sin sus <intent-filter>.
+            List<Node> copy = new ArrayList<>();
+            for (int i = start; i <= end; i++) {
+                Node n = nodes.get(i);
+                if (n.type == 0x0102 && "intent-filter".equals(str(n.name))) {
+                    int depth = 0;
+                    while (i <= end) {
+                        Node c = nodes.get(i);
+                        if (c.type == 0x0102) depth++; else if (c.type == 0x0103 && --depth == 0) break;
+                        i++;
+                    }
+                    continue;
+                }
+                copy.add(copyNode(n));
+            }
+            if (copy.isEmpty()) return false;
+            Node act = copy.get(0);
+            Attr nm = find(act, "name", true);
+            if (nm == null) return false;
+            setString(nm, newClass);
+            Attr ex = find(act, "exported", true);
+            if (ex != null) { ex.raw = -1; ex.type = T_BOOL; ex.data = 0; }
+            nodes.addAll(end + 1, copy);
+            return true;
+        }
+        return false;
     }
 
     /**

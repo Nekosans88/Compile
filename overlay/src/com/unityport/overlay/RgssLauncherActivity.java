@@ -27,6 +27,7 @@ import java.io.StringWriter;
  */
 public class RgssLauncherActivity extends Activity {
     private static final String ENGINE_MAIN = "com.hatkid.mkxpz.MainActivity";
+    private static final String HUD_MAIN = "com.unityport.overlay.MkxpHudActivity";
     private static final String LOG_NAME = "unityport_rgss.log";
     private TextView status;
     private int copied;
@@ -100,7 +101,11 @@ public class RgssLauncherActivity extends Activity {
             }
 
             final Intent intent = new Intent();
-            intent.setClassName(getPackageName(), ENGINE_MAIN);
+            String target = ENGINE_MAIN;
+            try {
+                if (readText("unityport_hud.txt").trim().equals("1")) target = HUD_MAIN;
+            } catch (Exception ignored) { }
+            intent.setClassName(getPackageName(), target);
             intent.putExtra("mkxpz.game_path", gameDir.getAbsolutePath());
             intent.putExtra("mkxpz.game_title", title);
             intent.putExtra("mkxpz.game_id", id);
