@@ -23,12 +23,14 @@ jobs:
           java-version: 21
 
       - name: Librerías gráficas (solo Ren'Py 7.x)
-        if: startsWith(inputs.renpy_version, '7.')
+        if: contains(inputs.renpy_version, '7.')
         run: sudo apt-get update -qq && sudo apt-get install -y -qq libgl1
 
       - name: Descargar Ren'Py SDK y RAPT
         run: |
           V="${{ inputs.renpy_version }}"
+          V="${V#renpy_version=}"
+          echo "VERSION=$V" >> "$GITHUB_ENV"
           curl -fL -o sdk.tar.bz2 "https://www.renpy.org/dl/${V}/renpy-${V}-sdk.tar.bz2"
           curl -fL -o rapt.zip "https://www.renpy.org/dl/${V}/renpy-${V}-rapt.zip"
           tar -xjf sdk.tar.bz2
@@ -81,7 +83,7 @@ jobs:
 
       - name: Verificar el APK base
         run: |
-          V="${{ inputs.renpy_version }}"
+          V="${{ env.VERSION }}"
           APK=$(ls renpy/out/*.apk | head -1)
           echo "APK: $APK"
           python3 - "$APK" <<'PY'
@@ -108,7 +110,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          V="${{ inputs.renpy_version }}"
+          V="${{ env.VERSION }}"
           gh release create renpy-base \
             --title "Plantilla base de Ren'Py (motor)" \
             --notes "APK base de Ren'Py ${V} generado automáticamente. Sirve como plantilla de motor en UnityPort (Plantillas → Ren'Py). La app descarga esta release la primera vez que se necesita." \
