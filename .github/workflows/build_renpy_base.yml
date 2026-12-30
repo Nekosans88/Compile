@@ -1,0 +1,111 @@
+name: Build RenPy Base APK
+on:
+  workflow_dispatch:
+    inputs:
+      renpy_version:
+        description: "Versión de Ren'Py a usar (ej. 8.6.2)"
+        default: "8.6.2"
+      strip_x86_64:
+        description: "Quitar librerías x86_64 del base (reduce tamaño)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  base:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Descargar Ren'Py SDK y RAPT
+        run: |
+          V="${{ inputs.renpy_version }}"
+          curl -fL -o sdk.tar.bz2 "https://www.renpy.org/dl/${V}/renpy-${V}-sdk.tar.bz2"
+          curl -fL -o rapt.zip "https://www.renpy.org/dl/${V}/renpy-${V}-rapt.zip"
+          tar -xjf sdk.tar.bz2
+          mv "renpy-${V}-sdk" renpy
+          unzip -q rapt.zip -d renpy
+          chmod +x renpy/renpy.sh
+          if [ "${{ inputs.strip_x86_64 }}" = "true" ]; then
+            rm -rf renpy/rapt/prototype/renpyandroid/src/main/jniLibs/x86_64
+          fi
+
+      - name: SDK de Android (plataforma que pide RAPT)
+        run: |
+          PLATFORM=$(grep -oE 'platforms;android-[0-9]+' renpy/rapt/buildlib/rapt/install_sdk.py | head -1 | sed 's/^platforms;//')
+          echo "PLATFORM=$PLATFORM" >> "$GITHUB_ENV"
+          echo "Plataforma requerida por RAPT: $PLATFORM"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$PLATFORM" "platform-tools"
+          echo "$ANDROID_HOME" > renpy/rapt/sdk.txt
+
+      - name: Proyecto base, iconos y clave
+        run: |
+          mkdir -p BaseTemplate/game
+          printf 'label start:\n    return\n' > BaseTemplate/game/script.rpy
+          cat > BaseTemplate/android.json <<'EOF'
+          {
+            "package": "com.unityport.renpybase",
+            "name": "RenPyBase",
+            "icon_name": "RenPyBase",
+            "version": "1.0",
+            "numeric_version": 1,
+            "orientation": "sensorLandscape",
+            "permissions": [],
+            "update_icons": true,
+            "update_always": true,
+            "update_keystores": true,
+            "store": "none"
+          }
+          EOF
+          keytool -genkeypair -keystore BaseTemplate/android.keystore -alias android \
+            -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=UnityPort" -noprompt
+
+      - name: Compilar APK base (headless)
+        env:
+          SDL_VIDEODRIVER: dummy
+          SDL_AUDIODRIVER: dummy
+        run: |
+          ./renpy/renpy.sh launcher android_build BaseTemplate --destination out
+
+      - name: Verificar el APK base
+        run: |
+          V="${{ inputs.renpy_version }}"
+          APK=$(ls out/*.apk | head -1)
+          echo "APK: $APK"
+          python3 - "$APK" <<'PY'
+          import sys, zipfile
+          z = zipfile.ZipFile(sys.argv[1])
+          names = z.namelist()
+          assert any(n.endswith('librenpython.so') for n in names), 'falta librenpython.so'
+          assert 'assets/private.mp3' in names, 'falta assets/private.mp3'
+          assert any(n.startswith('assets/x-renpy/x-common/') for n in names), 'falta assets/x-renpy/x-common'
+          assert any(n.startswith('assets/x-game/') for n in names), 'falta assets/x-game'
+          ver = z.read('assets/x-game/x-script_version.txt').decode().strip()
+          print('version del motor:', ver)
+          print('entradas totales:', len(names))
+          PY
+          cp "$APK" "renpy-${V}.apk"
+          ls -lh "renpy-${V}.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: renpy-base
+          path: renpy-*.apk
+
+      - name: Publicar en la release "renpy-base"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="${{ inputs.renpy_version }}"
+          gh release create renpy-base \
+            --title "Plantilla base de Ren'Py (motor)" \
+            --notes "APK base de Ren'Py ${V} generado automáticamente. Sirve como plantilla de motor en UnityPort (Plantillas → Ren'Py). La app descarga esta release la primera vez que se necesita." \
+            2>/dev/null || true
+          gh release upload renpy-base "renpy-${V}.apk" --clobber
