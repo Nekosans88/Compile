@@ -19,7 +19,7 @@ data class InstalledRenpy(val packageName: String, val label: String, val versio
 /**
  * Plantillas Ren'Py = APK de un juego Ren'Py (el motor va dentro). Aportan librenpython.so,
  * las clases Java, el motor Python (assets/private.mp3) y assets/x-renpy/x-common.
- * Orígenes: archivo importado por el usuario -> app Ren'Py instalada.
+ * Orígenes: archivo importado por el usuario -> app Ren'Py instalada -> descarga de la base.
  * La plantilla debe ser de la misma versión de Ren'Py que el juego (o al menos del mismo major).
  */
 object RenpyTemplateStore {
@@ -186,7 +186,7 @@ object RenpyTemplateStore {
                 val buf = ByteArray(1 shl 16); var n: Int
                 while (i.read(buf).also { n = it } > 0) {
                     o.write(buf, 0, n); done += n
-                    if (total > 0) progress(4 + (done * 8 / total).toInt().coerceAtMost(8), "Descargando plantilla Ren'Py $version: ${done / 1048576} MB")
+                    if (total > 0) progress(5 + (done * 3 / total).toInt().coerceAtMost(3), "Descargando plantilla Ren'Py $version: ${done / 1048576} MB")
                 }
             } }
             val t = inspect(tmp) ?: error("La plantilla descargada no es un APK Ren'Py compatible.")
@@ -225,17 +225,21 @@ object RenpyTemplateStore {
             }
         }
 
-        if (p.getBoolean("renpy_remote", true)) {
-            val bv = baseVersion ?: baseVersionFor(want)
+        val remote = p.getBoolean("renpy_remote", true)
+        val bv = baseVersion ?: baseVersionFor(want)
+        var err: String? = null
+        if (remote) {
             runCatching {
                 progress(6, "Descargando la plantilla Ren'Py $bv")
                 val t = download(ctx, bv, progress)
                 return t to warning(t.version, want)
-            }
+            }.onFailure { err = it.message ?: it.javaClass.simpleName }
         }
 
         val name = if (want == null) "" else " $want"
-        error("No hay plantilla de Ren'Py$name. La plantilla es el motor: importa el APK de un juego Ren'Py " +
-            "de la misma versión en Plantillas → Ren'Py, o activa la descarga automática.")
+        val why = if (remote) " No se pudo descargar la base $bv" + (if (err != null) " ($err)" else "") +
+            ". Comprueba tu conexión a internet o importa el APK de un juego Ren'Py de la misma versión en Plantillas → Ren'Py."
+            else " Importa el APK de un juego Ren'Py de la misma versión en Plantillas → Ren'Py, o activa la descarga automática."
+        error("No hay plantilla de Ren'Py$name. La plantilla es el motor.$why")
     }
 }
