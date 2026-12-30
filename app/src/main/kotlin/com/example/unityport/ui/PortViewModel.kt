@@ -118,7 +118,7 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
         val close: Boolean = false, val url: String = TemplateStore.DEFAULT_URL, val msg: String? = null, val busy: Boolean = false,
         val found: List<InstalledTemplate>? = null, val searching: Boolean = false, val searchMsg: String? = null,
         val renpy: List<String> = emptyList(), val renpyInstalled: Boolean = true, val renpyBusy: Boolean = false,
-        val renpyMsg: String? = null, val renpyFound: List<InstalledRenpy>? = null, val renpySearching: Boolean = false,
+        val renpyRemote: Boolean = true, val renpyMsg: String? = null, val renpyFound: List<InstalledRenpy>? = null, val renpySearching: Boolean = false,
         val rtp: String = "", val engine: String = "", val wolfEngine: String = "", val easyWolf: String = ""
     )
     private val tprefs = app.getSharedPreferences("templates", 0)
@@ -127,6 +127,7 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
         useRemote = tprefs.getBoolean("remote", true), close = tprefs.getBoolean("close", false),
         url = tprefs.getString("url", TemplateStore.DEFAULT_URL) ?: TemplateStore.DEFAULT_URL,
         renpy = RenpyTemplateStore.list(app), renpyInstalled = tprefs.getBoolean("renpy_installed", true),
+        renpyRemote = tprefs.getBoolean("renpy_remote", true),
         rtp = tprefs.getString("rtp_uri", null)?.let { Uri.parse(it).lastPathSegment ?: it } ?: "",
         engine = RgssApkBuilder.describeEngine(app),
         wolfEngine = WolfRpgApkBuilder.describeEngine(app),
@@ -226,6 +227,22 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
     fun setRenpyInstalled(v: Boolean) {
         tprefs.edit().putBoolean("renpy_installed", v).apply()
         _tpl.update { it.copy(renpyInstalled = v) }
+    }
+    fun setRenpyRemote(v: Boolean) {
+        tprefs.edit().putBoolean("renpy_remote", v).apply()
+        _tpl.update { it.copy(renpyRemote = v) }
+    }
+    fun downloadRenpyTemplate() {
+        _tpl.update { it.copy(renpyBusy = true, renpyMsg = "Descargando plantilla Ren'Py…") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val app = getApplication<Application>()
+            val r = runCatching {
+                RenpyTemplateStore.download(app, RenpyTemplateStore.BASE_VERSIONS.first(), { _, _ -> })
+            }
+            _tpl.update { st -> st.copy(renpyBusy = false, renpy = RenpyTemplateStore.list(app),
+                renpyMsg = r.fold({ "Plantilla Ren'Py guardada: ${it.version ?: "versión desconocida"}" },
+                    { "No se pudo descargar: ${it.message}" })) }
+        }
     }
     fun searchRenpyTemplates() {
         _tpl.update { it.copy(renpyFound = null, renpySearching = true,

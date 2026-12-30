@@ -184,6 +184,13 @@ fun PortScreen(vm: PortViewModel) {
                     Button(onClick = { pickRenpy.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }, enabled = !tpl.renpyBusy) {
                         Text(if (tpl.renpyBusy) "Importando plantilla Ren'Py…" else "Importar APK de Ren'Py (plantilla)")
                     }
+                    OutlinedButton(onClick = vm::downloadRenpyTemplate, enabled = !tpl.renpyBusy, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (tpl.renpyBusy) "Descargando plantilla Ren'Py…" else "Descargar plantilla Ren'Py (base)")
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Switch(tpl.renpyRemote, vm::setRenpyRemote); Spacer(Modifier.width(8.dp))
+                        Text("Descargar automáticamente si falta", Modifier.weight(1f))
+                    }
                     tpl.renpyMsg?.let { Text(it) }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Switch(tpl.renpyInstalled, vm::setRenpyInstalled); Spacer(Modifier.width(8.dp))

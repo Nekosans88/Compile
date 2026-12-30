@@ -45,3 +45,10 @@ juego directamente del APK. No hace falta instalar otra app ni copiar el juego a
 - Las partidas guardadas se guardan en la carpeta privada del APK nuevo, no en la del juego original.
 - Ren'Py es software libre (licencia MIT). Los recursos del juego y su historia tienen sus propios derechos:
   usa el APK solo con juegos de tu propiedad o con permiso.
+
+## Plantilla base (sin juego)
+Si no tienes un juego Ren'Py que sirva de plantilla, UnityPort puede descargar una plantilla base del motor
+(Ren'Py 8.6.2 por defecto; 7.8.4 para juegos 7.x) desde la release `renpy-base` del repositorio. Se activa en
+Plantillas → Ren'Py → "Descargar automáticamente si falta". También puedes pulsar "Descargar plantilla Ren'Py
+(base)". La base pesa unos 50 MB. Para generarla tú mismo, ejecuta el workflow `Build RenPy Base APK` en GitHub
+Actions (entrada `renpy_version`: 8.6.2 o 7.8.4).

@@ -3,6 +3,8 @@ package com.example.unityport.core
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import java.net.HttpURLConnection
+import java.net.URL
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
 import java.io.File
@@ -25,6 +27,8 @@ object RenpyTemplateStore {
     private const val VERSION_FILE = "assets/x-game/x-script_version.txt"
     private const val VERSION_FILE2 = "assets/x-game/script_version.txt"
     private const val PRIVATE_SCAN_LIMIT = 128L * 1024 * 1024
+    const val BASE_RELEASE_URL = "https://github.com/Nekosans88/Compile/releases/download/renpy-base"
+    val BASE_VERSIONS = listOf("8.6.2", "7.8.4")
 
     fun dir(ctx: Context) = File(ctx.filesDir, "renpy_templates").apply { mkdirs() }
 
@@ -164,11 +168,39 @@ object RenpyTemplateStore {
             "importa una plantilla de la misma versión."
     }
 
+    /** Elige la base Ren'Py por defecto según el major del juego (7.x -> 7.8.4, 8.x -> 8.6.2). */
+    fun baseVersionFor(want: String?): String =
+        if (want != null && want.startsWith("7.")) "7.8.4" else "8.6.2"
+
+    /** Descarga la plantilla base de Ren'Py desde la release 'renpy-base' del repo. */
+    fun download(ctx: Context, version: String, progress: (Int, String) -> Unit): RenpyTemplate {
+        val name = "renpy-$version.apk"
+        val tmp = File(ctx.cacheDir, "$name.part")
+        return try {
+            val c = URL("$BASE_RELEASE_URL/$name").openConnection() as HttpURLConnection
+            c.connectTimeout = 15000; c.readTimeout = 30000; c.instanceFollowRedirects = true
+            if (c.responseCode !in 200..299) error("No se pudo descargar la plantilla Ren'Py $version (HTTP ${c.responseCode}).")
+            val total = c.contentLengthLong
+            var done = 0L
+            c.inputStream.use { i -> tmp.outputStream().use { o ->
+                val buf = ByteArray(1 shl 16); var n: Int
+                while (i.read(buf).also { n = it } > 0) {
+                    o.write(buf, 0, n); done += n
+                    if (total > 0) progress(4 + (done * 8 / total).toInt().coerceAtMost(8), "Descargando plantilla Ren'Py $version: ${done / 1048576} MB")
+                }
+            } }
+            val t = inspect(tmp) ?: error("La plantilla descargada no es un APK Ren'Py compatible.")
+            t.copy(file = save(ctx, tmp, t.version ?: version))
+        } finally {
+            if (tmp.exists()) tmp.delete()
+        }
+    }
+
     /**
      * Garantiza una plantilla compatible: usa una guardada o importa una app Ren'Py instalada.
      * Devuelve la plantilla y un aviso si la versión no es exacta.
      */
-    fun ensure(ctx: Context, want: String?, progress: (Int, String) -> Unit): Pair<RenpyTemplate, String?> {
+    fun ensure(ctx: Context, want: String?, progress: (Int, String) -> Unit, baseVersion: String? = null): Pair<RenpyTemplate, String?> {
         val saved = dir(ctx).listFiles()?.filter { it.isFile && it.name.endsWith(".apk") }.orEmpty()
             .mapNotNull { f ->
                 val nameVer = Regex("^renpy-([0-9]+\\.[0-9]+\\.[0-9]+)\\.apk$").find(f.name)?.groupValues?.get(1)
@@ -193,8 +225,17 @@ object RenpyTemplateStore {
             }
         }
 
+        if (p.getBoolean("renpy_remote", true)) {
+            val bv = baseVersion ?: baseVersionFor(want)
+            runCatching {
+                progress(6, "Descargando la plantilla Ren'Py $bv")
+                val t = download(ctx, bv, progress)
+                return t to warning(t.version, want)
+            }
+        }
+
         val name = if (want == null) "" else " $want"
         error("No hay plantilla de Ren'Py$name. La plantilla es el motor: importa el APK de un juego Ren'Py " +
-            "de la misma versión en Plantillas → Ren'Py, o instala un juego Ren'Py de esa versión para que la app lo use.")
+            "de la misma versión en Plantillas → Ren'Py, o activa la descarga automática.")
     }
 }
