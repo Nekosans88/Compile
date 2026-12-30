@@ -50,9 +50,9 @@ jobs:
 
       - name: Proyecto base, iconos y clave
         run: |
-          mkdir -p BaseTemplate/game
-          printf 'label start:\n    return\n' > BaseTemplate/game/script.rpy
-          cat > BaseTemplate/android.json <<'EOF'
+          mkdir -p renpy/BaseTemplate/game
+          printf 'label start:\n    return\n' > renpy/BaseTemplate/game/script.rpy
+          cat > renpy/BaseTemplate/android.json <<'EOF'
           {
             "package": "com.unityport.renpybase",
             "name": "RenPyBase",
@@ -67,7 +67,7 @@ jobs:
             "store": "none"
           }
           EOF
-          keytool -genkeypair -keystore BaseTemplate/android.keystore -alias android \
+          keytool -genkeypair -keystore renpy/BaseTemplate/android.keystore -alias android \
             -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
             -dname "CN=UnityPort" -noprompt
 
@@ -76,12 +76,13 @@ jobs:
           SDL_VIDEODRIVER: dummy
           SDL_AUDIODRIVER: dummy
         run: |
-          ./renpy/renpy.sh launcher android_build BaseTemplate --destination out
+          cd renpy
+          ./renpy.sh launcher android_build BaseTemplate --destination out
 
       - name: Verificar el APK base
         run: |
           V="${{ inputs.renpy_version }}"
-          APK=$(ls out/*.apk | head -1)
+          APK=$(ls renpy/out/*.apk | head -1)
           echo "APK: $APK"
           python3 - "$APK" <<'PY'
           import sys, zipfile
