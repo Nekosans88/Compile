@@ -220,7 +220,10 @@ object RenpyTemplateStore {
         val order = compareBy<RenpyTemplate> { rank(it.version, want) }
             .thenBy { if (it.version == prefer) 1 else 0 }
         val best = saved.maxWithOrNull(order)
-        if (best != null && (want == null || rank(best.version, want) >= 2)) {
+        // Acepta la guardada si es la preferida para esta versión o de la misma minor.
+        // Así un juego 8.0-8.5 no reutiliza una base 8.6.2 ya descargada.
+        fun ok(v: String?) = want == null || rank(v, want) >= 3 || v == prefer
+        if (best != null && ok(best.version)) {
             return best to warning(best.version, want)
         }
 
@@ -228,7 +231,7 @@ object RenpyTemplateStore {
         if (p.getBoolean("renpy_installed", true)) {
             progress(6, "Buscando una plantilla Ren'Py en tus apps instaladas")
             val found = runCatching { findInstalled(ctx) }.getOrDefault(emptyList())
-                .filter { want == null || rank(it.version, want) >= 2 }
+                .filter { ok(it.version) }
                 .sortedWith(compareByDescending<InstalledRenpy> { rank(it.version, want) }
                     .thenByDescending { it.version == prefer })
             for (app in found) {
@@ -248,6 +251,11 @@ object RenpyTemplateStore {
                 val t = download(ctx, bv, progress)
                 return t to warning(t.version, want)
             }.onFailure { err = it.message ?: it.javaClass.simpleName }
+        }
+
+        // Si no se pudo descargar la base preferida, usa una guardada del mismo major.
+        if (best != null && (want == null || rank(best.version, want) >= 2)) {
+            return best to warning(best.version, want)
         }
 
         val name = if (want == null) "" else " $want"
