@@ -33,6 +33,10 @@ class RenpyApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
         fun apkPath(rel: String): String =
             "assets/x-game/" + rel.split('/').filter { it.isNotEmpty() }.joinToString("/") { "x-$it" }
 
+        /** Fuente de respaldo: el juego pide Lato.ttf pero no la trae (en PC se usa la del sistema). */
+        private const val FALLBACK_FONT_ASSET = "lato.ttf"
+        private const val FALLBACK_FONT_ENTRY = "assets/x-renpy/x-common/x-Lato.ttf"
+
         internal fun keepTemplateEntry(name: String, targetAbi: String?, stripIcons: Boolean = false): Boolean {
             if (isSignatureEntry(name) || name == "AndroidManifest.xml" || name == "resources.arsc") return false
             if (stripIcons && TemplateStore.isIconEntry(name)) return false
@@ -98,6 +102,7 @@ class RenpyApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
                 if (icon != null) arsc = icon.patchArsc(arsc)
 
                 val entries = z.entries().asSequence().filter { !it.isDirectory }.toList()
+                val templateHasLato = entries.any { it.name == FALLBACK_FONT_ENTRY }
                 ZipOutputStream(unsigned.outputStream().buffered(1 shl 16)).use { out ->
                     out.setLevel(Deflater.BEST_SPEED)
                     progress(12, "Copiando el motor Ren'Py")
@@ -111,8 +116,10 @@ class RenpyApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
                     progress(16, "Copiando el juego")
                     var count = 0
                     var lastUi = 0L
+                    var gameHasLato = false
                     val total = prep.forEachGameFile { rel, open ->
                         if (rel.lowercase() in extraConflicts) return@forEachGameFile
+                        if (rel.substringAfterLast('/').equals("Lato.ttf", true)) gameHasLato = true
                         writeEntry(out, apkPath(rel), rel, open)
                         count++
                         val now = System.currentTimeMillis()
@@ -129,6 +136,11 @@ class RenpyApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
                         extra.forEach { rel, open ->
                             if (RenpyPrep.keepFile(rel)) writeEntry(out, apkPath(rel), rel, open)
                         }
+                    }
+                    if (!gameHasLato && !templateHasLato) {
+                        // Ren'Py busca la fuente en el juego y luego en el motor (x-common).
+                        val font = ctx.assets.open(FALLBACK_FONT_ASSET).use { it.readBytes() }
+                        writeBytes(out, FALLBACK_FONT_ENTRY, font, stored = true)
                     }
                 }
             }

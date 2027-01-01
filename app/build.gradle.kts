@@ -1,3 +1,5 @@
+import java.net.URI
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -35,6 +37,27 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
 }
+
+// Fuente Lato de respaldo para juegos Ren'Py (licencia OFL). Se descarga al compilar si falta.
+val latoFont = layout.projectDirectory.file("src/main/assets/lato.ttf").asFile
+val latoLicense = layout.projectDirectory.file("src/main/assets/lato-OFL.txt").asFile
+val fetchLato by tasks.registering {
+    description = "Descarga Lato-Regular.ttf y su licencia si faltan"
+    outputs.files(latoFont, latoLicense)
+    doLast {
+        latoFont.parentFile.mkdirs()
+        if (!latoFont.exists()) {
+            URI("https://github.com/google/fonts/raw/main/ofl/lato/Lato-Regular.ttf").toURL().openStream()
+                .use { i -> latoFont.outputStream().use { o -> i.copyTo(o) } }
+        }
+        if (!latoLicense.exists()) {
+            URI("https://raw.githubusercontent.com/google/fonts/main/ofl/lato/OFL.txt").toURL().openStream()
+                .use { i -> latoLicense.outputStream().use { o -> i.copyTo(o) } }
+        }
+    }
+}
+tasks.matching { it.name == "preBuild" || (it.name.startsWith("merge") && it.name.endsWith("Assets")) }
+    .configureEach { dependsOn(fetchLato) }
 
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.10.01")
