@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       renpy_version:
-        description: "Versión de Ren'Py a usar (ej. 8.6.2)"
+        description: "Versión de Ren'Py a usar (ej. 8.5.3, 8.6.2 o 7.8.4)"
         default: "8.6.2"
       strip_x86_64:
         description: "Quitar librerías x86_64 del base (reduce tamaño)"

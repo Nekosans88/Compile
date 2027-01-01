@@ -48,9 +48,13 @@ juego directamente del APK. No hace falta instalar otra app ni copiar el juego a
 
 ## Plantilla base (sin juego)
 Si no tienes un juego Ren'Py que sirva de plantilla, UnityPort puede descargar una plantilla base del motor
-desde la release `renpy-base` del repositorio. La base que se usa depende del juego: Ren'Py 8.6.2 (42 MB) para
-juegos 8.x y Ren'Py 7.8.4 (27 MB) para juegos 7.x. Ambas traen `arm64-v8a` y `armeabi-v7a` (sin `x86_64`).
+desde la release `renpy-base` del repositorio. La base que se usa depende de la versión del juego:
+Ren'Py 8.5.3 (39 MB) para juegos 8.0 a 8.5, Ren'Py 8.6.2 (43 MB) para juegos 8.6 o más y Ren'Py 7.8.4 (27 MB)
+para juegos 7.x. Las tres traen `arm64-v8a` y `armeabi-v7a` (sin `x86_64`).
 La descarga automática se activa en Plantillas → Ren'Py → "Descargar automáticamente si falta". El botón
-"Descargar plantilla Ren'Py (base)" descarga la base 8.6.2; la 7.8.4 se descarga sola cuando se necesita.
+"Descargar plantilla Ren'Py (base)" descarga la base 8.5.3; las otras se descargan solas cuando se necesitan.
 Si la descarga falla, el error muestra el motivo. Para generar las bases tú mismo, ejecuta el workflow
-`Build RenPy Base APK` en GitHub Actions (entrada `renpy_version`: 8.6.2 o 7.8.4).
+`Build RenPy Base APK` en GitHub Actions (entrada `renpy_version`: 8.5.3, 8.6.2 o 7.8.4).
+
+Los juegos 8.0 a 8.5 usan la base 8.5.3 y no la 8.6.2: la 8.6 cambió a SDL3 y a funciones nuevas, y los
+juegos viejos pueden cerrarse al abrir con ella. La base 8.6.2 se reserva para juegos hechos con 8.6.
