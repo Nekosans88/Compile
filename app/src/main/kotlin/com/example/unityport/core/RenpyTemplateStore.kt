@@ -28,7 +28,7 @@ object RenpyTemplateStore {
     private const val VERSION_FILE2 = "assets/x-game/script_version.txt"
     private const val PRIVATE_SCAN_LIMIT = 128L * 1024 * 1024
     const val BASE_RELEASE_URL = "https://github.com/Nekosans88/Compile/releases/download/renpy-base"
-    val BASE_VERSIONS = listOf("8.6.2", "7.8.4")
+    val BASE_VERSIONS = listOf("8.5.3", "8.6.2", "7.8.4")
 
     fun dir(ctx: Context) = File(ctx.filesDir, "renpy_templates").apply { mkdirs() }
 
@@ -163,14 +163,24 @@ object RenpyTemplateStore {
         want == null -> "No se pudo leer la versión de Ren'Py del juego; se usó la plantilla ${v ?: "guardada"}. " +
             "Si el juego falla, importa una plantilla de la misma versión."
         v == null -> "No se pudo leer la versión de la plantilla Ren'Py; si el juego falla, importa una plantilla de la misma versión ($want)."
-        v == want -> null
+        v == want || v == baseVersionFor(want) -> null
         else -> "La plantilla Ren'Py es $v y el juego se hizo con $want. Si el juego falla al abrir, " +
             "importa una plantilla de la misma versión."
     }
 
-    /** Elige la base Ren'Py por defecto según el major del juego (7.x -> 7.8.4, 8.x -> 8.6.2). */
-    fun baseVersionFor(want: String?): String =
-        if (want != null && want.startsWith("7.")) "7.8.4" else "8.6.2"
+    /**
+     * Base Ren'Py por defecto según la versión del juego:
+     * 7.x -> 7.8.4; 8.6 o más -> 8.6.2; 8.0 a 8.5 (o desconocida) -> 8.5.3.
+     * Los juegos hechos con 8.6 usan SDL3 y funciones nuevas, por eso no van con 8.5.3.
+     */
+    fun baseVersionFor(want: String?): String {
+        val p = parts(want)
+        return when {
+            p.size >= 2 && p[0] == 7 -> "7.8.4"
+            p.size >= 2 && p[0] == 8 && p[1] >= 6 -> "8.6.2"
+            else -> "8.5.3"
+        }
+    }
 
     /** Descarga la plantilla base de Ren'Py desde la release 'renpy-base' del repo. */
     fun download(ctx: Context, version: String, progress: (Int, String) -> Unit): RenpyTemplate {
@@ -206,7 +216,10 @@ object RenpyTemplateStore {
                 val nameVer = Regex("^renpy-([0-9]+\\.[0-9]+\\.[0-9]+)\\.apk$").find(f.name)?.groupValues?.get(1)
                 inspect(f, deep = false)?.let { it.copy(file = f, version = nameVer ?: it.version) }
             }
-        val best = saved.maxByOrNull { rank(it.version, want) }
+        val prefer = baseVersionFor(want)
+        val order = compareBy<RenpyTemplate> { rank(it.version, want) }
+            .thenBy { if (it.version == prefer) 1 else 0 }
+        val best = saved.maxWithOrNull(order)
         if (best != null && (want == null || rank(best.version, want) >= 2)) {
             return best to warning(best.version, want)
         }
@@ -216,7 +229,8 @@ object RenpyTemplateStore {
             progress(6, "Buscando una plantilla Ren'Py en tus apps instaladas")
             val found = runCatching { findInstalled(ctx) }.getOrDefault(emptyList())
                 .filter { want == null || rank(it.version, want) >= 2 }
-                .sortedByDescending { rank(it.version, want) }
+                .sortedWith(compareByDescending<InstalledRenpy> { rank(it.version, want) }
+                    .thenByDescending { it.version == prefer })
             for (app in found) {
                 runCatching {
                     val t = importFromPackage(ctx, app.packageName)
