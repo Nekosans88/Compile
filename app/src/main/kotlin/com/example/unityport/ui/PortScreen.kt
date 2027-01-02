@@ -51,6 +51,7 @@ fun PortScreen(vm: PortViewModel) {
     val pickEngine = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> u?.let(vm::importEngine) }
     val pickWolf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> u?.let(vm::importWolfEngine) }
     val pickGm8 = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> u?.let(vm::importGm8Engine) }
+    val pickGmStudio = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> u?.let(vm::importGmStudioEngine) }
     val pickExtraDir = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { u ->
         u?.let { ctx.contentResolver.takePersistableUriPermission(it, 1); vm.setExtraDir(it) } }
     val pickExtraZip = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
@@ -219,6 +220,17 @@ fun PortScreen(vm: PortViewModel) {
                         Text(if (tpl.gm8Busy) "Descargando motor GameMaker 8…" else "Descargar motor GameMaker 8 (gm8runner)")
                     }
                     tpl.gm8Msg?.let { Text(it) }
+
+                    Text("GameMaker: Studio / GameMaker 2 (gmrunner)")
+                    Text("Motor GameMaker: Studio: " + tpl.gmStudioEngine)
+                    Text("Sirve para juegos con data.win (GameMaker: Studio 1.4 y GameMaker 2 / 2.3+; no YYC).", style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(onClick = { pickGmStudio.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }, enabled = !tpl.gmStudioBusy) {
+                        Text(if (tpl.gmStudioBusy) "Procesando motor GameMaker: Studio…" else "Importar APK de gmrunner")
+                    }
+                    OutlinedButton(onClick = vm::downloadGmStudioEngine, enabled = !tpl.gmStudioBusy, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (tpl.gmStudioBusy) "Descargando motor GameMaker: Studio…" else "Descargar motor GameMaker: Studio (gmrunner)")
+                    }
+                    tpl.gmStudioMsg?.let { Text(it) }
                 }
 
                 Panel {
@@ -247,7 +259,7 @@ fun PortScreen(vm: PortViewModel) {
                         Quality.entries.forEachIndexed { i, q -> SegmentedButton(s.quality == q, { vm.setQuality(q) }, SegmentedButtonDefaults.itemShape(i, Quality.entries.size)) { Text(q.name) } }
                     }
                     GpuCard(s, vm)
-                    Text("Controles por defecto (arrastra). Dentro del juego creado tendrás un menú ⚙ para modificarlos.")
+                    Text("Controles por defecto (arrastra). Dentro del juego creado tendrás un menú ⚙ para modificarlos. En GameMaker 8 se convierten al mando de gm8runner y se editan con su píldora superior; en GameMaker: Studio usa el menú del motor.")
                     ButtonEditor(s, vm)
                     if (s.running) { LinearProgressIndicator(progress = { s.pct / 100f }, Modifier.fillMaxWidth()); Text("${s.pct}% · ${s.msg}") }
                     s.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
