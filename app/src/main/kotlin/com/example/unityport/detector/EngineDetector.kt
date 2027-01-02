@@ -1,7 +1,5 @@
 package com.example.unityport.detector
 
-import android.content.Context
-import android.net.Uri
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder

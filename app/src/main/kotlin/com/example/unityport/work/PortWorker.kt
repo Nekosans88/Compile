@@ -5,9 +5,12 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ServiceInfo
 import android.net.Uri
+import androidx.documentfile.provider.DocumentFile
 import androidx.core.app.NotificationCompat
 import androidx.work.*
 import com.example.unityport.core.*
+import com.example.unityport.detector.EngineDetector
+import com.example.unityport.detector.GameEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -86,6 +89,15 @@ class PortWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
                 } else {
                 val unsupported = web.unsupportedEngine()
                 web.release()
+                val detected = detectGameEngine(ctx, qcfg, uri)
+                val isGameMaker = detected in setOf(
+                    GameEngine.GAMEMAKER_8_0, GameEngine.GAMEMAKER_8_1,
+                    GameEngine.GAMEMAKER_STUDIO, GameEngine.ENIGMA
+                ) || (unsupported != null && unsupported.contains("GameMaker"))
+                if (isGameMaker) {
+                    val label = if (detected != GameEngine.UNKNOWN) detected.name else "GameMaker"
+                    error("Este juego parece ser de $label. La app todav\u00eda no soporta ese motor.")
+                }
                 if (unsupported != null && unsupported.contains("Ren'Py")) {
                     progress(3, "Ren'Py detectado: creando APK con la plantilla del motor")
                     val rb = RenpyApkBuilder(ctx, qcfg)
@@ -138,5 +150,73 @@ class PortWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
             if (jobId.isNotEmpty()) BuildQueue.update(ctx, jobId) { it.copy(state = "FAILED", error = msg, finishedAt = System.currentTimeMillis()) }
             Result.failure(workDataOf(KEY_ERR to msg))
         }
+    }
+
+    /** Detecta el motor del juego usando firmas binarias (GameMaker y derivados). */
+    private fun detectGameEngine(ctx: Context, cfg: PortConfig, uri: Uri): GameEngine {
+        return try {
+            if (cfg.sourceIsZip) detectFromZip(ctx, uri) else detectFromFolder(ctx, uri)
+        } catch (e: Throwable) {
+            GameEngine.UNKNOWN
+        }
+    }
+
+    private fun isCandidateName(name: String): Boolean {
+        val n = name.lowercase()
+        if (n.endsWith(".gmk") || n.endsWith(".gm81") || n.endsWith(".egm")) return true
+        if (n == "data.win" || n == "game.droid") return true
+        if (n.endsWith(".exe") && !n.startsWith("unins") && !n.startsWith("unitycrash")) return true
+        return false
+    }
+
+    private fun candidatePriority(name: String): Int {
+        val n = name.lowercase()
+        return when {
+            n.endsWith(".gmk") || n.endsWith(".gm81") || n.endsWith(".egm") -> 0
+            n == "data.win" || n == "game.droid" -> 1
+            else -> 2
+        }
+    }
+
+    private fun detectFromZip(ctx: Context, uri: Uri): GameEngine {
+        val tmp = File(ctx.cacheDir, "detect_src.zip")
+        ctx.contentResolver.openInputStream(uri)?.use { i -> tmp.outputStream().use { i.copyTo(it) } } ?: return GameEngine.UNKNOWN
+        val zf = java.util.zip.ZipFile(tmp)
+        return try {
+            val names = zf.entries().asSequence().filter { !it.isDirectory }
+                .map { it.name }.filter { isCandidateName(it.substringAfterLast('/')) }.toList()
+            for (name in names.sortedBy { candidatePriority(it.substringAfterLast('/')) }) {
+                val entry = zf.getEntry(name) ?: continue
+                zf.getInputStream(entry).use { s ->
+                    val e = EngineDetector.detectFromStream(s, name.substringAfterLast('/'))
+                    if (e != GameEngine.UNKNOWN) return e
+                }
+            }
+            GameEngine.UNKNOWN
+        } finally {
+            zf.close()
+            tmp.delete()
+        }
+    }
+
+    private fun detectFromFolder(ctx: Context, uri: Uri): GameEngine {
+        val root = DocumentFile.fromTreeUri(ctx, uri) ?: return GameEngine.UNKNOWN
+        val candidates = ArrayList<DocumentFile>()
+        fun walk(d: DocumentFile, depth: Int) {
+            if (depth > 3 || candidates.size > 50) return
+            for (f in d.listFiles()) {
+                if (f.isDirectory) walk(f, depth + 1)
+                else if (isCandidateName(f.name ?: "")) candidates += f
+                if (candidates.size > 50) return
+            }
+        }
+        walk(root, 0)
+        for (f in candidates.sortedBy { candidatePriority(it.name ?: "") }) {
+            ctx.contentResolver.openInputStream(f.uri)?.use { s ->
+                val e = EngineDetector.detectFromStream(s, f.name ?: "")
+                if (e != GameEngine.UNKNOWN) return e
+            }
+        }
+        return GameEngine.UNKNOWN
     }
 }
