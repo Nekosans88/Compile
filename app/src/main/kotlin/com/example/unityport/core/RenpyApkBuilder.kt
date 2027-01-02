@@ -176,6 +176,22 @@ class RenpyApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
     /** Copia un archivo del juego; medios y .rpyc/.rpa ya vienen comprimidos y se guardan sin comprimir. */
     private fun writeEntry(out: ZipOutputStream, path: String, rel: String, open: () -> InputStream): Long {
         val ext = rel.substringAfterLast('.', "").lowercase()
+        // Texturas sueltas: se recomprimen sin cambiar el tamaño (Ren'Py muestra las imágenes a su tamaño).
+        if (ImageOptimizer.isImage(rel)) {
+            val raw = ImageOptimizer.readSmall(open)
+            if (raw != null) {
+                val bytes = ImageOptimizer.optimize(raw, rel, cfg.quality, allowResize = false)
+                val e = ZipEntry(path)
+                e.method = ZipEntry.STORED
+                e.size = bytes.size.toLong()
+                e.compressedSize = e.size
+                e.crc = CRC32().also { it.update(bytes) }.value
+                out.putNextEntry(e)
+                out.write(bytes)
+                out.closeEntry()
+                return bytes.size.toLong()
+            }
+        }
         if (ext !in storeExt) {
             out.putNextEntry(ZipEntry(path))
             var size = 0L

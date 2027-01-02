@@ -54,7 +54,7 @@ class RgssApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
             }
         } catch (e: Exception) { false }
 
-        private val storeExt = setOf("png", "jpg", "jpeg", "gif", "ogg", "mp3", "m4a", "webm", "mp4",
+        private val storeExt = setOf("png", "jpg", "jpeg", "webp", "gif", "ogg", "mp3", "m4a", "webm", "mp4",
             "rgssad", "rgss2a", "rgss3a")
     }
 
@@ -228,6 +228,18 @@ class RgssApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
     /** Medios y archivos .rgss*a ya vienen comprimidos: se guardan tal cual (dos pasadas: CRC y copia). */
     private fun writeEntry(out: ZipOutputStream, path: String, rel: String, open: () -> InputStream) {
         val ext = rel.substringAfterLast('.', "").lowercase()
+        // Texturas sueltas: se recomprimen sin cambiar el tamaño (los tilesets y sprites usan sus píxeles).
+        if (ImageOptimizer.isImage(rel)) {
+            val raw = ImageOptimizer.readSmall(open)
+            if (raw != null) {
+                val bytes = ImageOptimizer.optimize(raw, rel, cfg.quality, allowResize = false)
+                val e = ZipEntry(path)
+                e.method = ZipEntry.STORED; e.size = bytes.size.toLong(); e.compressedSize = e.size
+                e.crc = CRC32().also { it.update(bytes) }.value
+                out.putNextEntry(e); out.write(bytes); out.closeEntry()
+                return
+            }
+        }
         if (ext !in storeExt) {
             out.putNextEntry(ZipEntry(path)); open().use { it.copyTo(out) }; out.closeEntry()
             return
