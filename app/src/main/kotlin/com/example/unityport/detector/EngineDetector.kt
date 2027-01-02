@@ -16,7 +16,7 @@ enum class GameEngine(val label: String, val supported: Boolean) {
     TYRANO("TyranoScript", true),
     GAMEMAKER_8_0("GameMaker 8.0", true),
     GAMEMAKER_8_1("GameMaker 8.1/8.2", true),
-    GAMEMAKER_STUDIO("GameMaker: Studio", false),
+    GAMEMAKER_STUDIO("GameMaker: Studio / 2", true),
     ENIGMA("ENIGMA", false),
     GODOT("Godot", false),
     KIRIKIRI("Kirikiri / KAG", false),
@@ -54,8 +54,9 @@ object EngineDetector {
         val buffer = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
         val lowName = fileName.lowercase()
 
-        // 1. GameMaker: Studio (data.win / game.droid -> cabecera "FORM")
-        if (header[0] == 0x46.toByte() && header[1] == 0x4F.toByte() &&
+        // 1. GameMaker: Studio / 2 (data.win / game.unx / game.droid -> cabecera "FORM")
+        if (lowName in setOf("data.win", "game.unx", "game.droid", "game.ios") &&
+            header[0] == 0x46.toByte() && header[1] == 0x4F.toByte() &&
             header[2] == 0x52.toByte() && header[3] == 0x4D.toByte()
         ) {
             return GameEngine.GAMEMAKER_STUDIO
@@ -146,7 +147,7 @@ object EngineDetector {
                 (p.contains("mapdata/") && n.endsWith(".mps"))
             ) wolf = true
 
-            if (n == "data.win" || n == "game.droid") gmStudio = true
+            if (n == "data.win" || n == "game.droid" || n == "game.unx" || n == "game.ios") gmStudio = true
             if (n.endsWith(".gmk")) gm8_0 = true
             if (n.endsWith(".gm81") || n.endsWith(".gm82")) gm8_1 = true
             if (n.endsWith(".egm")) enigma = true
@@ -184,7 +185,7 @@ object EngineDetector {
     fun isBinaryCandidate(name: String): Boolean {
         val n = name.substringAfterLast('/').lowercase()
         if (n.endsWith(".gmk") || n.endsWith(".gm81") || n.endsWith(".gm82") || n.endsWith(".egm")) return true
-        if (n == "data.win" || n == "game.droid") return true
+        if (n == "data.win" || n == "game.droid" || n == "game.unx" || n == "game.ios") return true
         if (n.endsWith(".exe") && !isIgnorableExe(n)) return true
         return false
     }
@@ -199,7 +200,7 @@ object EngineDetector {
         val n = name.substringAfterLast('/').lowercase()
         return when {
             n.endsWith(".gmk") || n.endsWith(".gm81") || n.endsWith(".gm82") || n.endsWith(".egm") -> 0
-            n == "data.win" || n == "game.droid" -> 1
+            n == "data.win" || n == "game.droid" || n == "game.unx" || n == "game.ios" -> 1
             else -> 2
         }
     }
