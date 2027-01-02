@@ -120,7 +120,8 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
         val renpy: List<String> = emptyList(), val renpyInstalled: Boolean = true, val renpyBusy: Boolean = false,
         val renpyRemote: Boolean = true, val renpyMsg: String? = null, val renpyFound: List<InstalledRenpy>? = null, val renpySearching: Boolean = false,
         val rtp: String = "", val engine: String = "", val wolfEngine: String = "", val easyWolf: String = "",
-        val gm8Engine: String = "", val gm8Busy: Boolean = false, val gm8Msg: String? = null
+        val gm8Engine: String = "", val gm8Busy: Boolean = false, val gm8Msg: String? = null,
+        val gmStudioEngine: String = "", val gmStudioBusy: Boolean = false, val gmStudioMsg: String? = null
     )
     private val tprefs = app.getSharedPreferences("templates", 0)
     private val _tpl = MutableStateFlow(TplState(
@@ -133,7 +134,8 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
         engine = RgssApkBuilder.describeEngine(app),
         wolfEngine = WolfRpgApkBuilder.describeEngine(app),
         easyWolf = EasyWolfApkBuilder.describeEngine(app),
-        gm8Engine = Gm8TemplateStore.describeEngine(app)))
+        gm8Engine = Gm8TemplateStore.describeEngine(app),
+        gmStudioEngine = GmStudioTemplateStore.describeEngine(app)))
     val tpl = _tpl.asStateFlow()
     fun setUseInstalled(v: Boolean) { tprefs.edit().putBoolean("installed", v).apply(); _tpl.update { it.copy(useInstalled = v) } }
     fun setUseRemote(v: Boolean) { tprefs.edit().putBoolean("remote", v).apply(); _tpl.update { it.copy(useRemote = v) } }
@@ -322,6 +324,26 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
             val r = runCatching { Gm8TemplateStore.download(app) { _, _ -> } }
             _tpl.update { st -> st.copy(gm8Busy = false, gm8Engine = Gm8TemplateStore.describeEngine(app),
                 gm8Msg = r.fold({ "Motor GameMaker 8 guardado." }, { "No se pudo descargar: ${it.message}" })) }
+        }
+    }
+
+    fun importGmStudioEngine(u: Uri) {
+        val app = getApplication<Application>()
+        _tpl.update { it.copy(gmStudioBusy = true, gmStudioMsg = "Analizando el motor GameMaker: Studio…") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val r = runCatching { GmStudioTemplateStore.importFromUri(app, u) }
+            _tpl.update { st -> st.copy(gmStudioBusy = false, gmStudioEngine = GmStudioTemplateStore.describeEngine(app),
+                gmStudioMsg = r.fold({ "Motor GameMaker: Studio guardado." }, { "No se pudo importar: ${it.message}" })) }
+        }
+    }
+
+    fun downloadGmStudioEngine() {
+        val app = getApplication<Application>()
+        _tpl.update { it.copy(gmStudioBusy = true, gmStudioMsg = "Descargando motor GameMaker: Studio…") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val r = runCatching { GmStudioTemplateStore.download(app) { _, _ -> } }
+            _tpl.update { st -> st.copy(gmStudioBusy = false, gmStudioEngine = GmStudioTemplateStore.describeEngine(app),
+                gmStudioMsg = r.fold({ "Motor GameMaker: Studio guardado." }, { "No se pudo descargar: ${it.message}" })) }
         }
     }
 

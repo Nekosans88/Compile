@@ -105,6 +105,12 @@ class PortWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
                     val gm8Apk = gb.build(progress)
                     return@withContext finish(gm8Apk, gb.warning)
                 }
+                if (engine == GameEngine.GAMEMAKER_STUDIO) {
+                    progress(3, "${detected.label} detectado: creando APK con el motor gmrunner")
+                    val gb = GmStudioApkBuilder(ctx, qcfg)
+                    val studioApk = gb.build(progress)
+                    return@withContext finish(studioApk, gb.warning)
+                }
                 if (engine == GameEngine.RENPY) {
                     progress(3, "Ren'Py detectado: creando APK con la plantilla del motor")
                     val rb = RenpyApkBuilder(ctx, qcfg)
