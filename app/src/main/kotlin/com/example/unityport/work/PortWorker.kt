@@ -75,9 +75,9 @@ class PortWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
             val apk = if (cfg.sourceIsApk) {
                 val info = an.analyzeApk(uri)
                 require(info.backend != Backend.UNKNOWN) { "El APK no parece de Unity (sin Mono ni IL2CPP)" }
-                require(info.hasArm64) { "El APK no trae librer\u00edas para este tel\u00e9fono (${Abi.primary})." }
+                require(info.hasArm64) { "El APK no trae librerías para este teléfono (${Abi.primary})." }
                 if (info.backend == Backend.IL2CPP) require(info.metadataVersion != null) {
-                    "global-metadata.dat ausente, cifrado o con formato no est\u00e1ndar (protecci\u00f3n anti-mod)."
+                    "global-metadata.dat ausente, cifrado o con formato no estándar (protección anti-mod)."
                 }
                 ApkRepacker(ctx, qcfg).build(progress)
             } else {
@@ -90,27 +90,34 @@ class PortWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
                 val unsupported = web.unsupportedEngine()
                 web.release()
                 val detected = detectGameEngine(ctx, qcfg, uri)
-                val isGameMaker = detected in setOf(
-                    GameEngine.GAMEMAKER_8_0, GameEngine.GAMEMAKER_8_1,
-                    GameEngine.GAMEMAKER_STUDIO, GameEngine.ENIGMA
-                ) || (unsupported != null && unsupported.contains("GameMaker"))
-                if (isGameMaker) {
-                    val label = if (detected != GameEngine.UNKNOWN) detected.name else "GameMaker"
-                    error("Este juego parece ser de $label. La app todav\u00eda no soporta ese motor.")
+                // Motor detectado por nombres o firmas; si no, se usa el aviso por nombres de WebGameBuilder.
+                val engine = when {
+                    detected != GameEngine.UNKNOWN && detected != GameEngine.HTML5 -> detected
+                    unsupported != null && unsupported.contains("Ren'Py") -> GameEngine.RENPY
+                    unsupported != null && unsupported.contains("RGSS") -> GameEngine.RGSS
+                    unsupported != null && unsupported.contains("WOLF", ignoreCase = true) -> GameEngine.WOLF_RPG
+                    unsupported != null && unsupported.contains("GameMaker") -> GameEngine.GAMEMAKER_STUDIO
+                    else -> null
                 }
-                if (unsupported != null && unsupported.contains("Ren'Py")) {
+                if (detected.isGameMaker8) {
+                    progress(3, "${detected.label} detectado: creando APK con el motor gm8runner")
+                    val gb = GameMakerApkBuilder(ctx, qcfg)
+                    val gm8Apk = gb.build(progress)
+                    return@withContext finish(gm8Apk, gb.warning)
+                }
+                if (engine == GameEngine.RENPY) {
                     progress(3, "Ren'Py detectado: creando APK con la plantilla del motor")
                     val rb = RenpyApkBuilder(ctx, qcfg)
                     val renpyApk = rb.build(progress)
                     return@withContext finish(renpyApk, rb.warning)
                 }
-                if (unsupported != null && unsupported.contains("RGSS")) {
+                if (engine == GameEngine.RGSS) {
                     progress(3, "RPG Maker XP/VX/VX Ace detectado: creando APK con motor mkxp-z")
                     val rb = RgssApkBuilder(ctx, qcfg)
                     val rgssApk = rb.build(progress)
                     return@withContext finish(rgssApk, rb.warning)
                 }
-                if (unsupported != null && unsupported.contains("Wolf RPG")) {
+                if (engine == GameEngine.WOLF_RPG) {
                     val useWolfrium = WolfRpgApkBuilder.importedEngine(ctx).exists()
                     if (useWolfrium) {
                         progress(3, "WOLF RPG detectado: creando APK con motor Wolfrium")
@@ -123,13 +130,14 @@ class PortWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
                     val wolfApk = rb.build(progress)
                     return@withContext finish(wolfApk, rb.warning)
                 }
-                unsupported?.let { error("Este juego parece ser de $it. La app todav\u00eda no soporta ese motor.") }
+                if (engine != null) error("Este juego parece ser de ${engine.label}. La app todavía no soporta ese motor.")
+                unsupported?.let { error("Este juego parece ser de $it. La app todavía no soporta ese motor.") }
                 val info = if (cfg.sourceIsZip) an.analyzeZip(uri) else an.analyze(uri)
                 info.exeName?.let { progress(3, "Ejecutable detectado: $it (no se incluye en el APK)") }
-                require(info.backend != Backend.UNKNOWN) { "No se detect\u00f3 Mono ni IL2CPP" }
+                require(info.backend != Backend.UNKNOWN) { "No se detectó Mono ni IL2CPP" }
                 require(info.backend != Backend.IL2CPP) {
-                    "IL2CPP de PC: GameAssembly.dll es c\u00f3digo x86-64 ya compilado y no puede ejecutarse en ARM64. " +
-                    "Opciones: recompilar desde el proyecto Unity original o usar la versi\u00f3n de Android del juego (modo APK)."
+                    "IL2CPP de PC: GameAssembly.dll es código x86-64 ya compilado y no puede ejecutarse en ARM64. " +
+                    "Opciones: recompilar desde el proyecto Unity original o usar la versión de Android del juego (modo APK)."
                 }
                 TemplateStore.ensure(ctx, info, progress)
                 ApkPackager(ctx, qcfg, info).build(progress)
@@ -144,15 +152,15 @@ class PortWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
             throw e
         } catch (e: Throwable) {
             val noSpace = Storage.isNoSpace(e)
-            val msg = if (noSpace) "No hay espacio suficiente en el tel\u00e9fono. Libera espacio e int\u00e9ntalo otra vez." else (e.message ?: e.toString())
+            val msg = if (noSpace) "No hay espacio suficiente en el teléfono. Libera espacio e inténtalo otra vez." else (e.message ?: e.toString())
             log("ERROR: ${e.message ?: e.toString()}")
-            if (noSpace) log("Sin espacio libre: libera archivos e int\u00e9ntalo otra vez.")
+            if (noSpace) log("Sin espacio libre: libera archivos e inténtalo otra vez.")
             if (jobId.isNotEmpty()) BuildQueue.update(ctx, jobId) { it.copy(state = "FAILED", error = msg, finishedAt = System.currentTimeMillis()) }
             Result.failure(workDataOf(KEY_ERR to msg))
         }
     }
 
-    /** Detecta el motor del juego usando firmas binarias (GameMaker y derivados). */
+    /** Detecta el motor del juego: primero por todos los nombres de archivo, luego por firmas binarias. */
     private fun detectGameEngine(ctx: Context, cfg: PortConfig, uri: Uri): GameEngine {
         return try {
             if (cfg.sourceIsZip) detectFromZip(ctx, uri) else detectFromFolder(ctx, uri)
@@ -161,61 +169,62 @@ class PortWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
         }
     }
 
-    private fun isCandidateName(name: String): Boolean {
-        val n = name.lowercase()
-        if (n.endsWith(".gmk") || n.endsWith(".gm81") || n.endsWith(".egm")) return true
-        if (n == "data.win" || n == "game.droid") return true
-        if (n.endsWith(".exe") && !n.startsWith("unins") && !n.startsWith("unitycrash")) return true
-        return false
-    }
-
-    private fun candidatePriority(name: String): Int {
-        val n = name.lowercase()
-        return when {
-            n.endsWith(".gmk") || n.endsWith(".gm81") || n.endsWith(".egm") -> 0
-            n == "data.win" || n == "game.droid" -> 1
-            else -> 2
-        }
-    }
-
     private fun detectFromZip(ctx: Context, uri: Uri): GameEngine {
-        val tmp = File(ctx.cacheDir, "detect_src.zip")
-        ctx.contentResolver.openInputStream(uri)?.use { i -> tmp.outputStream().use { i.copyTo(it) } } ?: return GameEngine.UNKNOWN
-        val zf = java.util.zip.ZipFile(tmp)
-        return try {
-            val names = zf.entries().asSequence().filter { !it.isDirectory }
-                .map { it.name }.filter { isCandidateName(it.substringAfterLast('/')) }.toList()
-            for (name in names.sortedBy { candidatePriority(it.substringAfterLast('/')) }) {
-                val entry = zf.getEntry(name) ?: continue
-                zf.getInputStream(entry).use { s ->
-                    val e = EngineDetector.detectFromStream(s, name.substringAfterLast('/'))
-                    if (e != GameEngine.UNKNOWN) return e
+        val tmp = File(ctx.cacheDir, "detect_src_${System.nanoTime()}.zip")
+        ctx.contentResolver.openInputStream(uri)?.use { i -> tmp.outputStream().use { i.copyTo(it) } }
+            ?: return GameEngine.UNKNOWN
+        try {
+            java.util.zip.ZipFile(tmp).use { zf ->
+                val entries = zf.entries().asSequence().filter { !it.isDirectory }.toList()
+                val names = entries.map { it.name.replace('\\', '/') }
+                val byName = EngineDetector.detectFromNames(names)
+                if (byName != GameEngine.UNKNOWN && byName != GameEngine.HTML5) return byName
+                val candidates = entries
+                    .filter { EngineDetector.isBinaryCandidate(it.name) }
+                    .sortedWith(compareBy<java.util.zip.ZipEntry> { EngineDetector.candidatePriority(it.name) }
+                        .thenByDescending { it.size })
+                    .take(12)
+                for (e in candidates) {
+                    val base = e.name.replace('\\', '/').substringAfterLast('/')
+                    val engine = zf.getInputStream(e).use { s -> EngineDetector.detectFromStream(s, base) }
+                    if (engine != GameEngine.UNKNOWN) return engine
                 }
             }
-            GameEngine.UNKNOWN
+            return GameEngine.UNKNOWN
         } finally {
-            zf.close()
             tmp.delete()
         }
     }
 
     private fun detectFromFolder(ctx: Context, uri: Uri): GameEngine {
         val root = DocumentFile.fromTreeUri(ctx, uri) ?: return GameEngine.UNKNOWN
+        val names = ArrayList<String>()
         val candidates = ArrayList<DocumentFile>()
-        fun walk(d: DocumentFile, depth: Int) {
-            if (depth > 3 || candidates.size > 50) return
+        fun walk(d: DocumentFile, rel: String, depth: Int) {
+            if (depth > 10 || names.size >= 20000) return
             for (f in d.listFiles()) {
-                if (f.isDirectory) walk(f, depth + 1)
-                else if (isCandidateName(f.name ?: "")) candidates += f
-                if (candidates.size > 50) return
+                val name = f.name ?: continue
+                val r = if (rel.isEmpty()) name else "$rel/$name"
+                if (f.isDirectory) walk(f, r, depth + 1)
+                else {
+                    names += r
+                    if (EngineDetector.isBinaryCandidate(name) && candidates.size < 80) candidates += f
+                    if (names.size >= 20000) return
+                }
             }
         }
-        walk(root, 0)
-        for (f in candidates.sortedBy { candidatePriority(it.name ?: "") }) {
-            ctx.contentResolver.openInputStream(f.uri)?.use { s ->
-                val e = EngineDetector.detectFromStream(s, f.name ?: "")
-                if (e != GameEngine.UNKNOWN) return e
-            }
+        walk(root, "", 0)
+        val byName = EngineDetector.detectFromNames(names)
+        if (byName != GameEngine.UNKNOWN && byName != GameEngine.HTML5) return byName
+        val ordered = candidates
+            .sortedWith(compareBy<DocumentFile> { EngineDetector.candidatePriority(it.name ?: "") }
+                .thenByDescending { it.length() })
+            .take(12)
+        for (f in ordered) {
+            val engine = ctx.contentResolver.openInputStream(f.uri)?.use { s ->
+                EngineDetector.detectFromStream(s, f.name ?: "")
+            } ?: continue
+            if (engine != GameEngine.UNKNOWN) return engine
         }
         return GameEngine.UNKNOWN
     }
