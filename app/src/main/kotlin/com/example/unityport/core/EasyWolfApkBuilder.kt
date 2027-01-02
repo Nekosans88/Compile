@@ -129,9 +129,7 @@ class EasyWolfApkBuilder(private val ctx: Context, private val cfg: PortConfig) 
                             }
                             val path = "assets/Data/$name"
                             if (!seen.add(path)) continue
-                            out.putNextEntry(ZipEntry(path))
-                            z.getInputStream(entry).use { it.copyTo(out) }
-                            out.closeEntry()
+                            writeGame(out, path, name) { z.getInputStream(entry) }
                         }
                     }
                 } else if (!cfg.sourceIsApk) {
@@ -157,9 +155,7 @@ class EasyWolfApkBuilder(private val ctx: Context, private val cfg: PortConfig) 
                                 if (r.lowercase() in extraConflicts) return@forEach
                                 val path = "assets/Data/$r"
                                 if (!seen.add(path)) return@forEach
-                                out.putNextEntry(ZipEntry(path))
-                                ctx.contentResolver.openInputStream(f.uri)!!.use { it.copyTo(out) }
-                                out.closeEntry()
+                                writeGame(out, path, r) { ctx.contentResolver.openInputStream(f.uri)!! }
                             }
                         }
                     }
@@ -172,11 +168,7 @@ class EasyWolfApkBuilder(private val ctx: Context, private val cfg: PortConfig) 
                             tomlBytes = open().use { it.readBytes() }
                         } else {
                             val path = "assets/Data/$rel"
-                            if (seen.add(path)) {
-                                out.putNextEntry(ZipEntry(path))
-                                open().use { it.copyTo(out) }
-                                out.closeEntry()
-                            }
+                            if (seen.add(path)) writeGame(out, path, rel, open)
                         }
                     }
                 }
@@ -204,6 +196,19 @@ class EasyWolfApkBuilder(private val ctx: Context, private val cfg: PortConfig) 
         out.putNextEntry(ne)
         z.getInputStream(e).use { it.copyTo(out) }
         out.closeEntry()
+    }
+
+    /** Copia un archivo del juego; las imágenes se recomprimen sin cambiar el tamaño (los sprites usan sus píxeles). */
+    private fun writeGame(out: ZipOutputStream, path: String, rel: String, open: () -> InputStream) {
+        if (ImageOptimizer.isImage(rel)) {
+            val raw = ImageOptimizer.readSmall(open)
+            if (raw != null) {
+                val bytes = ImageOptimizer.optimize(raw, rel, cfg.quality, allowResize = false)
+                out.putNextEntry(ZipEntry(path)); out.write(bytes); out.closeEntry()
+                return
+            }
+        }
+        out.putNextEntry(ZipEntry(path)); open().use { it.copyTo(out) }; out.closeEntry()
     }
 
     private fun writeBytes(out: ZipOutputStream, name: String, data: ByteArray, stored: Boolean) {

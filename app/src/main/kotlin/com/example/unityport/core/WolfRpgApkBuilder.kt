@@ -134,9 +134,7 @@ class WolfRpgApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
                             if (rel.lowercase() in extraConflicts) return@forEach
                             val entry = e
                             val path = "assets/game/$rel"
-                            out.putNextEntry(ZipEntry(path))
-                            z.getInputStream(entry).use { it.copyTo(out) }
-                            out.closeEntry()
+                            writeGame(out, path, rel) { z.getInputStream(entry) }
                             count++
                         }
                     }
@@ -148,9 +146,7 @@ class WolfRpgApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
                             val r = if (rel.isEmpty()) name else "$rel/$name"
                             if (f.isDirectory) walk(f, r)
                             else if (r.lowercase() !in extraConflicts) {
-                                out.putNextEntry(ZipEntry("assets/game/$r"))
-                                ctx.contentResolver.openInputStream(f.uri)!!.use { it.copyTo(out) }
-                                out.closeEntry()
+                                writeGame(out, "assets/game/$r", r) { ctx.contentResolver.openInputStream(f.uri)!! }
                                 count++
                             }
                         }
@@ -160,9 +156,7 @@ class WolfRpgApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
                 if (extra.enabled) {
                     progress(55, "Agregando archivos extra (traducciones/mods)")
                     extra.forEach { rel, open ->
-                        out.putNextEntry(ZipEntry("assets/game/$rel"))
-                        open().use { it.copyTo(out) }
-                        out.closeEntry()
+                        writeGame(out, "assets/game/$rel", rel, open)
                         count++
                     }
                 }
@@ -193,6 +187,19 @@ class WolfRpgApkBuilder(private val ctx: Context, private val cfg: PortConfig) {
         out.putNextEntry(ne)
         z.getInputStream(e).use { it.copyTo(out) }
         out.closeEntry()
+    }
+
+    /** Copia un archivo del juego; las imágenes se recomprimen sin cambiar el tamaño (los sprites usan sus píxeles). */
+    private fun writeGame(out: ZipOutputStream, path: String, rel: String, open: () -> InputStream) {
+        if (ImageOptimizer.isImage(rel)) {
+            val raw = ImageOptimizer.readSmall(open)
+            if (raw != null) {
+                val bytes = ImageOptimizer.optimize(raw, rel, cfg.quality, allowResize = false)
+                out.putNextEntry(ZipEntry(path)); out.write(bytes); out.closeEntry()
+                return
+            }
+        }
+        out.putNextEntry(ZipEntry(path)); open().use { it.copyTo(out) }; out.closeEntry()
     }
 
     private fun writeBytes(out: ZipOutputStream, name: String, data: ByteArray, stored: Boolean) {
