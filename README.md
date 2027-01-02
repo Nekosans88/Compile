@@ -7,14 +7,21 @@ Reempaqueta builds de Unity en un APK firmado, directamente en el teléfono (API
 ## Flujo
 ```mermaid
 flowchart TD
-  A[Seleccionar carpeta del juego - SAF] --> B[Analizar: globalgamemanagers / level0]
+  A[Seleccionar carpeta o archivo - SAF] --> Z[EngineDetector: Unity, GameMaker 8/Studio, ENIGMA]
+  Z -->|Unity| B[Analizar: globalgamemanagers / level0]
   B --> C{Mono o IL2CPP?}
   C -->|Mono Assembly-CSharp.dll| D[Elegir plantilla Unity versión exacta]
   C -->|IL2CPP global-metadata.dat| E{Build de PC?}
   E -->|Sí| X[Error: GameAssembly x64 no corre en ARM64]
   E -->|Android| D
+  Z -->|GameMaker 8.0/8.1| GM8[Selector de modo: intérprete nativo (plantilla ARM64) o Runner GMS (convierte a game.droid)]
+  Z -->|GameMaker: Studio| GMS[Renombrar data.win a game.droid + overlay táctil + plantilla GMS Android]
+  Z -->|ENIGMA| ENG[Extraer .egm y empaquetar con runtime ENIGMA]
   D --> F[Convertir texturas a ASTC/ETC2 - JNI]
   F --> G[Inyectar datos + overlay táctil + touch_layout.json]
+  GM8 --> G
+  GMS --> G
+  ENG --> G
   G --> H[aapt2 link: AndroidManifest]
   H --> I[zipalign -p 4]
   I --> J[apksig v1+v2+v3]

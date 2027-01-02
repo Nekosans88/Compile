@@ -52,7 +52,7 @@ class WebGameBuilder(private val ctx: Context, private val cfg: PortConfig) {
             has { it.endsWith(".rgss3a") || it.endsWith(".rvdata2") } -> "RPG Maker VX Ace (necesita el motor mkxp-z)"
             has { it.endsWith(".rgss2a") || it.endsWith(".rvdata") } -> "RPG Maker VX (necesita el motor mkxp-z)"
             has { it.endsWith(".rgssad") || it.endsWith(".rxdata") } -> "RPG Maker XP (necesita el motor mkxp-z)"
-            has { it.endsWith("data.win") || it.endsWith("game.droid") } -> "GameMaker"
+            has { it.endsWith("data.win") || it.endsWith("game.droid") || it.endsWith(".gmk") || it.endsWith(".gm81") || it.endsWith(".egm") } -> "GameMaker"
             has { it.endsWith(".pck") } -> "Godot"
             has { it.contains("renpy/") || it.endsWith(".rpa") || it.endsWith(".rpyc") } -> "Ren'Py"
             has { it.endsWith(".xp3") } -> "Kirikiri / KAG"
