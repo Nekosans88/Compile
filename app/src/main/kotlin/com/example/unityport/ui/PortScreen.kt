@@ -50,6 +50,7 @@ fun PortScreen(vm: PortViewModel) {
     val pickRtp = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { u -> u?.let(vm::setRtp) }
     val pickEngine = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> u?.let(vm::importEngine) }
     val pickWolf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> u?.let(vm::importWolfEngine) }
+    val pickGm8 = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> u?.let(vm::importGm8Engine) }
     val pickExtraDir = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { u ->
         u?.let { ctx.contentResolver.takePersistableUriPermission(it, 1); vm.setExtraDir(it) } }
     val pickExtraZip = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
@@ -208,6 +209,16 @@ fun PortScreen(vm: PortViewModel) {
                             TextButton(onClick = { vm.useInstalledRenpy(app) }, enabled = !tpl.renpyBusy) { Text("Usar") }
                         }
                     }
+
+                    Text("GameMaker 8.0 / 8.1 / 8.2 (gm8runner)")
+                    Text("Motor GameMaker 8: " + tpl.gm8Engine)
+                    OutlinedButton(onClick = { pickGm8.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }, enabled = !tpl.gm8Busy) {
+                        Text(if (tpl.gm8Busy) "Procesando motor GameMaker 8…" else "Importar APK de gm8runner")
+                    }
+                    OutlinedButton(onClick = vm::downloadGm8Engine, enabled = !tpl.gm8Busy, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (tpl.gm8Busy) "Descargando motor GameMaker 8…" else "Descargar motor GameMaker 8 (gm8runner)")
+                    }
+                    tpl.gm8Msg?.let { Text(it) }
                 }
 
                 Panel {
@@ -279,7 +290,7 @@ private fun QueuePanel(s: UiState, vm: PortViewModel) {
 
 private fun jobLabel(j: BuildJob): String = when (j.state) {
     "QUEUED" -> "En cola"
-    "RUNNING" -> "Creando\u2026 ${j.pct}%"
+    "RUNNING" -> "Creando… ${j.pct}%"
     "DONE" -> "Listo"
     "FAILED" -> "Error"
     "CANCELLED" -> "Cancelado"
