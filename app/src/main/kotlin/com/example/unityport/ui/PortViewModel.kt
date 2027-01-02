@@ -61,7 +61,7 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
             if (w == null) {
                 if (j.state == "QUEUED" || j.state == "RUNNING") {
                     changed = true
-                    j.copy(state = "CANCELLED", error = "La tarea se interrumpi\u00f3 o se cancel\u00f3.", finishedAt = System.currentTimeMillis())
+                    j.copy(state = "CANCELLED", error = "La tarea se interrumpió o se canceló.", finishedAt = System.currentTimeMillis())
                 } else j
             } else when (w.state) {
                 WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED ->
@@ -119,7 +119,8 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
         val found: List<InstalledTemplate>? = null, val searching: Boolean = false, val searchMsg: String? = null,
         val renpy: List<String> = emptyList(), val renpyInstalled: Boolean = true, val renpyBusy: Boolean = false,
         val renpyRemote: Boolean = true, val renpyMsg: String? = null, val renpyFound: List<InstalledRenpy>? = null, val renpySearching: Boolean = false,
-        val rtp: String = "", val engine: String = "", val wolfEngine: String = "", val easyWolf: String = ""
+        val rtp: String = "", val engine: String = "", val wolfEngine: String = "", val easyWolf: String = "",
+        val gm8Engine: String = "", val gm8Busy: Boolean = false, val gm8Msg: String? = null
     )
     private val tprefs = app.getSharedPreferences("templates", 0)
     private val _tpl = MutableStateFlow(TplState(
@@ -131,7 +132,8 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
         rtp = tprefs.getString("rtp_uri", null)?.let { Uri.parse(it).lastPathSegment ?: it } ?: "",
         engine = RgssApkBuilder.describeEngine(app),
         wolfEngine = WolfRpgApkBuilder.describeEngine(app),
-        easyWolf = EasyWolfApkBuilder.describeEngine(app)))
+        easyWolf = EasyWolfApkBuilder.describeEngine(app),
+        gm8Engine = Gm8TemplateStore.describeEngine(app)))
     val tpl = _tpl.asStateFlow()
     fun setUseInstalled(v: Boolean) { tprefs.edit().putBoolean("installed", v).apply(); _tpl.update { it.copy(useInstalled = v) } }
     fun setUseRemote(v: Boolean) { tprefs.edit().putBoolean("remote", v).apply(); _tpl.update { it.copy(useRemote = v) } }
@@ -300,6 +302,26 @@ class PortViewModel(app: Application) : AndroidViewModel(app) {
             }.getOrDefault(false)
             if (!ok) dst.delete()
             _tpl.update { it.copy(wolfEngine = if (ok) WolfRpgApkBuilder.describeEngine(app) else "APK no válido (¿es Wolfrium?)") }
+        }
+    }
+
+    fun importGm8Engine(u: Uri) {
+        val app = getApplication<Application>()
+        _tpl.update { it.copy(gm8Busy = true, gm8Msg = "Analizando el motor GameMaker 8…") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val r = runCatching { Gm8TemplateStore.importFromUri(app, u) }
+            _tpl.update { st -> st.copy(gm8Busy = false, gm8Engine = Gm8TemplateStore.describeEngine(app),
+                gm8Msg = r.fold({ "Motor GameMaker 8 guardado." }, { "No se pudo importar: ${it.message}" })) }
+        }
+    }
+
+    fun downloadGm8Engine() {
+        val app = getApplication<Application>()
+        _tpl.update { it.copy(gm8Busy = true, gm8Msg = "Descargando motor GameMaker 8…") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val r = runCatching { Gm8TemplateStore.download(app) { _, _ -> } }
+            _tpl.update { st -> st.copy(gm8Busy = false, gm8Engine = Gm8TemplateStore.describeEngine(app),
+                gm8Msg = r.fold({ "Motor GameMaker 8 guardado." }, { "No se pudo descargar: ${it.message}" })) }
         }
     }
 
