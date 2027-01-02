@@ -42,7 +42,7 @@ juego directamente del APK. No hace falta instalar otra app ni copiar el juego a
   opciones. Los ajustes de calidad de UnityPort no se usan en este modo.
 - El APK pesa el motor de la plantilla + el juego. Con una plantilla de juego normal suele quedar en 50–70 MB más
   los datos del juego.
-- Si el juego pide la fuente `Lato.ttf` y no la incluye, el APK agrega Lato (Lato-Regular, licencia SIL Open Font License 1.1) en el motor como respaldo. Así los juegos que en PC usaban la fuente instalada en el sistema no fallan con "Could not find font 'Lato.ttf'".
+- Las fuentes (`.ttf`, `.otf`, etc.) que el juego trae en su carpeta raíz, junto a `game/`, también se copian al APK como si estuvieran en `game/`. Algunos juegos dejan ahí sus fuentes y en PC usan la fuente instalada en el sistema; así el APK usa la fuente del propio juego.
 - Las partidas guardadas se guardan en la carpeta privada del APK nuevo, no en la del juego original.
 - Ren'Py es software libre (licencia MIT). Los recursos del juego y su historia tienen sus propios derechos:
   usa el APK solo con juegos de tu propiedad o con permiso.

@@ -7,6 +7,4 @@ local.properties
 *.keystore
 *.jks
 app/src/main/assets/templates/*.zip
-app/src/main/assets/lato.ttf
-app/src/main/assets/lato-OFL.txt
 app/src/main/jniLibs/

@@ -19,6 +19,7 @@ class RenpyPrep(private val ctx: Context, private val cfg: PortConfig) {
         private val SCRIPT = Regex("(?i)\\.(rpyc|rpymc|rpa)$")
         private val SOURCE = Regex("(?i)\\.(rpy|rpym)$")
         private val GAME_IN_ZIP = Regex("(?i)^(.*?/)game/")
+        private val FONT_EXT = setOf("ttf", "otf", "ttc", "woff", "woff2")
         private const val NO_GAME =
             "No se encontró un juego de Ren'Py (carpeta game/ con archivos .rpyc o .rpa). " +
                 "Elige la carpeta principal del juego o su ZIP."
@@ -27,6 +28,8 @@ class RenpyPrep(private val ctx: Context, private val cfg: PortConfig) {
                 "con Ren'Py (Build Distributions) y elige esa carpeta o ZIP: incluye los scripts compilados (.rpyc)."
 
         fun isScript(rel: String) = SCRIPT.containsMatchIn(rel)
+
+        fun isFont(name: String) = name.substringAfterLast('.', "").lowercase() in FONT_EXT
 
         /** Versión a partir de "(8, 6, 2)" o "8.6.2.123"; null si no la encuentra. */
         fun parseVersion(text: String): String? {
@@ -63,8 +66,10 @@ class RenpyPrep(private val ctx: Context, private val cfg: PortConfig) {
     }
 
     private var gameDir: DocumentFile? = null
+    private var baseDir: DocumentFile? = null
     private var zip: File? = null
     private var zipGame = ""
+    private var zipBase = ""
     private var version: String? = null
 
     /**
@@ -80,17 +85,18 @@ class RenpyPrep(private val ctx: Context, private val cfg: PortConfig) {
         val root = DocumentFile.fromTreeUri(ctx, Uri.parse(cfg.gameTreeUri))
             ?: error("No se puede abrir la carpeta elegida")
         var sawSource = false
-        var level = listOf(root)
+        var level = listOf(root to null as DocumentFile?)
         repeat(5) {
-            val next = ArrayList<DocumentFile>()
-            for (dir in level) {
+            val next = ArrayList<Pair<DocumentFile, DocumentFile?>>()
+            for ((dir, parent) in level) {
                 val kids = dir.listFiles()
                 if (kids.any { it.isFile && isScript(it.name.orEmpty()) }) {
                     gameDir = dir
+                    baseDir = parent
                     return readVersionFile(dir)
                 }
                 if (kids.any { it.isFile && SOURCE.containsMatchIn(it.name.orEmpty()) }) sawSource = true
-                kids.filter { it.isDirectory }.forEach { next += it }
+                kids.filter { it.isDirectory }.forEach { next += it to dir }
             }
             level = next
         }
@@ -123,6 +129,7 @@ class RenpyPrep(private val ctx: Context, private val cfg: PortConfig) {
                 }
                 if (prefix != null) {
                     zipGame = prefix + "game/"
+                    zipBase = prefix
                     version = runCatching {
                         zf.getEntry(zipGame + "script_version.txt")?.let { e ->
                             zf.getInputStream(e).use { parseVersion(readText(it)) }
@@ -146,6 +153,8 @@ class RenpyPrep(private val ctx: Context, private val cfg: PortConfig) {
      * Recorre los archivos del juego: ruta relativa a game/ y una función que abre un flujo nuevo.
      * Los .rpa se descomprimen y su contenido se entrega como archivos sueltos, porque Ren'Py para
      * Android ignora los .rpa que están dentro del APK. Si un .rpa no se puede leer, se copia tal cual.
+     * Las fuentes (.ttf/.otf) que el juego trae en su carpeta raíz (junto a game/) se entregan con
+     * su nombre, porque Ren'Py las busca como si estuvieran en game/.
      */
     internal fun forEachGameFile(action: (String, () -> InputStream) -> Unit): Int {
         val seen = HashSet<String>()
@@ -189,6 +198,12 @@ class RenpyPrep(private val ctx: Context, private val cfg: PortConfig) {
                 }
             }
             walk(dir, "")
+            baseDir?.listFiles()?.forEach { f ->
+                val name = f.name ?: return@forEach
+                if (f.isFile && isFont(name) && keepFile(name)) {
+                    emit(name) { ctx.contentResolver.openInputStream(f.uri)!! }
+                }
+            }
             for ((rel, f) in rpas.sortedBy { it.first }) {
                 val tmp = File(ctx.cacheDir, "renpy_rpa.tmp")
                 val ok = ctx.contentResolver.openInputStream(f.uri)?.use { i -> tmp.outputStream().use { i.copyTo(it) }; true } ?: false
@@ -208,6 +223,17 @@ class RenpyPrep(private val ctx: Context, private val cfg: PortConfig) {
                 if (rel.endsWith(".rpa", true)) {
                     rpas += rel to e
                 } else emit(rel) { zf.getInputStream(e) }
+            }
+            val base = zipBase
+            if (base.isNotEmpty()) {
+                for (e in zf.entries.asSequence()) {
+                    if (e.isDirectory) continue
+                    val name = e.name.replace('\\', '/')
+                    if (!name.startsWith(base)) continue
+                    val rel = name.removePrefix(base)
+                    if (rel.contains('/') || !isFont(rel) || !keepFile(rel)) continue
+                    emit(rel) { zf.getInputStream(e) }
+                }
             }
             for ((rel, e) in rpas.sortedBy { it.first }) {
                 val tmp = File(ctx.cacheDir, "renpy_rpa.tmp")
