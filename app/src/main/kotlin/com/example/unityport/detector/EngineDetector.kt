@@ -73,19 +73,32 @@ object EngineDetector {
         return GameEngine.UNKNOWN
     }
 
-    /** Busca la secuencia de versión 800/810 seguida de cabecera zlib en un búfer. */
+    /** Busca firma de GameMaker 8 en un búfer: magic 1234321 seguido de versión 800/810,
+     *  o la firma fija de GM 8.1. */
     private fun scanBuffer(buf: ByteArray, len: Int): GameEngine? {
+        val gm81Sig = byteArrayOf(
+            0xE8.toByte(), 0x80.toByte(), 0xF2.toByte(), 0xDD.toByte(),
+            0xFF.toByte(), 0xC7.toByte(), 0x45.toByte(), 0xF0.toByte()
+        )
         var i = 0
-        while (i <= len - 6) {
-            val is800 = buf[i] == 0x20.toByte() && buf[i + 1] == 0x03.toByte()
-            val is810 = buf[i] == 0x2A.toByte() && buf[i + 1] == 0x03.toByte()
-            val isZeroHigh = buf[i + 2] == 0x00.toByte() && buf[i + 3] == 0x00.toByte()
-            val isZlib = buf[i + 4] == 0x78.toByte() &&
-                (buf[i + 5] == 0x9C.toByte() || buf[i + 5] == 0xDA.toByte())
-
-            if ((is800 || is810) && isZeroHigh && isZlib) {
-                return if (is800) GameEngine.GAMEMAKER_8_0 else GameEngine.GAMEMAKER_8_1
+        while (i <= len - 8) {
+            // magic 1234321 (91 D5 12 00) seguido de versión 800/810
+            if (buf[i] == 0x91.toByte() && buf[i + 1] == 0xD5.toByte() &&
+                buf[i + 2] == 0x12.toByte() && buf[i + 3] == 0x00.toByte()
+            ) {
+                val ver = (buf[i + 4].toInt() and 0xFF) or
+                    ((buf[i + 5].toInt() and 0xFF) shl 8) or
+                    ((buf[i + 6].toInt() and 0xFF) shl 16) or
+                    ((buf[i + 7].toInt() and 0xFF) shl 24)
+                if (ver == 800) return GameEngine.GAMEMAKER_8_0
+                if (ver == 810) return GameEngine.GAMEMAKER_8_1
             }
+            // firma fija de GM 8.1
+            var match = true
+            for (k in gm81Sig.indices) {
+                if (buf[i + k] != gm81Sig[k]) { match = false; break }
+            }
+            if (match) return GameEngine.GAMEMAKER_8_1
             i++
         }
         return null
@@ -131,7 +144,7 @@ object EngineDetector {
     private fun scanStream(stream: InputStream): GameEngine {
         val chunkSize = 65536
         var prevTail = ByteArray(0)
-        val buf = ByteArray(chunkSize + 6)
+        val buf = ByteArray(chunkSize + 7)
         while (true) {
             System.arraycopy(prevTail, 0, buf, 0, prevTail.size)
             var off = prevTail.size
@@ -144,7 +157,7 @@ object EngineDetector {
             if (total == prevTail.size && prevTail.isEmpty()) break
             if (total == 0) break
             scanBuffer(buf, total)?.let { return it }
-            val tailLen = minOf(6, total)
+            val tailLen = minOf(7, total)
             prevTail = buf.copyOfRange(total - tailLen, total)
             if (total < buf.size) break
         }
