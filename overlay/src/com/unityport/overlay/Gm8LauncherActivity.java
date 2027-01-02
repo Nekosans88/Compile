@@ -2,10 +2,13 @@ package com.unityport.overlay;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.Window;
+import android.view.WindowManager;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
@@ -21,39 +24,82 @@ import java.io.StringWriter;
 
 /**
  * Entrada de un APK de GameMaker 8 con el motor gm8runner incluido. En el primer arranque copia
- * el juego (assets/game) a la carpeta privada de la app y abre dev.gm8runner.GameActivity con la
- * carpeta del juego, las partidas y el mando táctil.
+ * el juego (assets/game) a la carpeta privada, prepara el mando táctil con los controles elegidos
+ * y abre dev.gm8runner.GameActivity con la carpeta del juego, las partidas y el mando.
  */
 public class Gm8LauncherActivity extends Activity {
     private static final String ENGINE_GAME = "dev.gm8runner.GameActivity";
     private static final String LOG_NAME = "unityport_gm8.log";
     private TextView status;
+    private ProgressBar bar;
+    private int total;
     private int copied;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER);
         box.setBackgroundColor(Color.BLACK);
-        box.setPadding(48, 48, 48, 48);
+        box.setPadding(64, 64, 64, 64);
+
+        ImageView icon = new ImageView(this);
+        icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        try (InputStream in = getAssets().open("unityport_icon.png")) {
+            icon.setImageBitmap(BitmapFactory.decodeStream(in));
+            int s = (int) (96 * getResources().getDisplayMetrics().density);
+            box.addView(icon, new LinearLayout.LayoutParams(s, s));
+        } catch (Exception ignored) { }
+
+        TextView title = new TextView(this);
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(22);
+        title.setGravity(Gravity.CENTER);
+        title.setPadding(0, 32, 0, 12);
+        title.setText(titleOf());
+        box.addView(title);
+
         status = new TextView(this);
-        status.setTextColor(Color.WHITE);
-        status.setTextSize(16);
+        status.setTextColor(0xFFB0B0B0);
+        status.setTextSize(14);
         status.setGravity(Gravity.CENTER);
         status.setText("Iniciando...");
-        ProgressBar bar = new ProgressBar(this);
-        bar.setIndeterminate(true);
         box.addView(status);
-        box.addView(bar);
+
+        bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(100);
+        bar.setIndeterminate(true);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                (int) (280 * getResources().getDisplayMetrics().density),
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = 32;
+        box.addView(bar, blp);
+
         setContentView(box);
         new Thread(new Runnable() { @Override public void run() { prepareAndLaunch(); } }).start();
     }
 
+    private String titleOf() {
+        try {
+            JSONObject meta = new JSONObject(readText("unityport_gm8.json"));
+            return meta.optString("title", "Juego");
+        } catch (Exception e) { return "Juego"; }
+    }
+
     private void setStatus(final String s) {
         runOnUiThread(new Runnable() { @Override public void run() { status.setText(s); } });
+    }
+
+    private void setProgress(final int pct, final String s) {
+        runOnUiThread(new Runnable() { @Override public void run() {
+            bar.setIndeterminate(false);
+            bar.setProgress(pct);
+            status.setText(s);
+        } });
     }
 
     private void log(String msg) {
@@ -74,6 +120,13 @@ public class Gm8LauncherActivity extends Activity {
         }
     }
 
+    private void copyAsset(String name, File dst) throws IOException {
+        try (InputStream in = getAssets().open(name); OutputStream out = new FileOutputStream(dst)) {
+            byte[] buf = new byte[8192]; int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+        }
+    }
+
     private void prepareAndLaunch() {
         try {
             JSONObject meta = new JSONObject(readText("unityport_gm8.json"));
@@ -85,10 +138,13 @@ public class Gm8LauncherActivity extends Activity {
             File marker = new File(gameDir, ".unityport_" + version);
             if (!marker.exists()) {
                 setStatus("Preparando el juego (solo la primera vez)...");
+                total = countAssets("game");
+                copied = 0;
+                bar.post(new Runnable() { @Override public void run() { bar.setIndeterminate(false); } });
                 copyAssets("game", gameDir);
                 gameDir.mkdirs();
                 marker.createNewFile();
-                log("Juego copiado a " + gameDir.getAbsolutePath());
+                log("Juego copiado a " + gameDir.getAbsolutePath() + " (" + copied + " archivos)");
             }
 
             File saves = new File(getFilesDir(), "saves/" + id);
@@ -96,11 +152,24 @@ public class Gm8LauncherActivity extends Activity {
             File logs = new File(getFilesDir(), "logs");
             saves.mkdirs(); layouts.mkdirs(); logs.mkdirs();
 
+            // Mando táctil inicial: los controles elegidos en UnityPort. Si ya existe, se respeta
+            // lo que el jugador movió con la píldora de edición de gm8runner.
+            File layout = new File(layouts, id + ".cfg");
+            if (!layout.exists()) {
+                try {
+                    copyAsset("unityport_gm8_layout.cfg", layout);
+                    log("Mando táctil inicial copiado a " + layout.getAbsolutePath());
+                } catch (Exception e) {
+                    log("Sin mando táctil inicial: " + e);
+                }
+            }
+
+            setProgress(100, "Abriendo el motor...");
             final Intent intent = new Intent();
             intent.setClassName(getPackageName(), ENGINE_GAME);
             intent.putExtra("game", gameDir.getAbsolutePath());
             intent.putExtra("save", saves.getAbsolutePath());
-            intent.putExtra("layout", new File(layouts, id + ".cfg").getAbsolutePath());
+            intent.putExtra("layout", layout.getAbsolutePath());
             intent.putExtra("log", new File(logs, id + ".log").getAbsolutePath());
             log("Lanzando motor con juego=" + gameDir.getAbsolutePath() + " titulo=" + title);
             runOnUiThread(new Runnable() { @Override public void run() { startActivity(intent); finish(); } });
@@ -108,8 +177,22 @@ public class Gm8LauncherActivity extends Activity {
             StringWriter sw = new StringWriter();
             e.printStackTrace(new PrintWriter(sw));
             log("ERROR: " + sw.toString());
-            setStatus("No se pudo preparar el juego:\n" + e);
+            runOnUiThread(new Runnable() { @Override public void run() {
+                bar.setIndeterminate(false);
+                bar.setProgress(0);
+                status.setText("No se pudo preparar el juego:\n" + e + "\nRevisa files/" + LOG_NAME);
+            } });
         }
+    }
+
+    /** Cuenta los archivos de assets/<path> para la barra de progreso. */
+    private int countAssets(String path) {
+        String[] list;
+        try { list = getAssets().list(path); } catch (IOException e) { return 0; }
+        if (list == null || list.length == 0) return 1;
+        int n = 0;
+        for (String name : list) n += countAssets(path + "/" + name);
+        return n;
     }
 
     /** Copia assets/<path> a dst, recursivo. */
@@ -128,6 +211,15 @@ public class Gm8LauncherActivity extends Activity {
         } catch (java.io.FileNotFoundException e) {
             return; // directorio vacío
         }
-        if (++copied % 50 == 0) setStatus("Copiados " + copied + " archivos...");
+        copied++;
+        if (copied % 5 == 0 || copied == total) {
+            final int pct = total > 0 ? Math.min(99, copied * 100 / total) : 0;
+            final String msg = "Copiando archivos... " + copied + (total > 0 ? " / " + total : "");
+            runOnUiThread(new Runnable() { @Override public void run() {
+                bar.setIndeterminate(false);
+                bar.setProgress(pct);
+                status.setText(msg);
+            } });
+        }
     }
 }

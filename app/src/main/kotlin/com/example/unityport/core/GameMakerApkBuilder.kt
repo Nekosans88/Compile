@@ -27,7 +27,7 @@ class GameMakerApkBuilder(private val ctx: Context, private val cfg: PortConfig)
 
         /** Medios ya comprimidos: se guardan sin comprimir. */
         private val storeExt = setOf(
-            "png", "jpg", "jpeg", "gif", "bmp", "ogg", "mp3", "wav", "m4a", "wma", "mid", "midi",
+            "png", "jpg", "jpeg", "webp", "gif", "bmp", "ogg", "mp3", "wav", "m4a", "wma", "mid", "midi",
             "mp4", "webm", "zip"
         )
     }
@@ -125,6 +125,10 @@ class GameMakerApkBuilder(private val ctx: Context, private val cfg: PortConfig)
                             if (seen.add(path)) writeEntry(out, path, rel, open)
                         }
                     }
+                    // Icono para la pantalla de carga y mando táctil inicial con los controles elegidos.
+                    iconPng?.let { writeBytes(out, "assets/unityport_icon.png", it, stored = false) }
+                    val layout = Gm8TouchLayout.build(cfg.buttons).toByteArray()
+                    writeBytes(out, "assets/unityport_gm8_layout.cfg", layout, stored = false)
                     val meta = JSONObject()
                         .put("id", pkg.substringAfterLast('.'))
                         .put("title", cfg.appName)
@@ -179,6 +183,18 @@ class GameMakerApkBuilder(private val ctx: Context, private val cfg: PortConfig)
 
     private fun writeEntry(out: ZipOutputStream, path: String, rel: String, open: () -> InputStream) {
         val ext = rel.substringAfterLast('.', "").lowercase()
+        // Texturas sueltas: se recomprimen sin cambiar el tamaño (los sprites usan sus píxeles).
+        if (ImageOptimizer.isImage(rel)) {
+            val raw = ImageOptimizer.readSmall(open)
+            if (raw != null) {
+                val bytes = ImageOptimizer.optimize(raw, rel, cfg.quality, allowResize = false)
+                val e = ZipEntry(path)
+                e.method = ZipEntry.STORED; e.size = bytes.size.toLong(); e.compressedSize = e.size
+                e.crc = CRC32().also { it.update(bytes) }.value
+                out.putNextEntry(e); out.write(bytes); out.closeEntry()
+                return
+            }
+        }
         if (ext !in storeExt) {
             out.putNextEntry(ZipEntry(path)); open().use { it.copyTo(out) }; out.closeEntry()
             return
